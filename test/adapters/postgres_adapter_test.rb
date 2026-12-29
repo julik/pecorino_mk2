@@ -100,7 +100,6 @@ class PostgresAdapterTest < ActiveSupport::TestCase
   end
 
   Minitest.after_run do
-    ActiveRecord::Base.connection.close
     establish_connection(database: "postgres")
     ActiveRecord::Base.connection_pool.with_connection { |connection| connection.drop_database(SEED_DB_NAME.call) }
   end
