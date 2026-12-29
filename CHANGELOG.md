@@ -2,6 +2,7 @@
 
 - **BREAKING CHANGE** The gem is now called `pecorino_mk2`. The module is still called `Pecorino`.
 - **BREAKING CHANGE** Require Ruby 3.2 and Rails 7.2 or newer
+- Add an adapter for MySQL, usable with both `trilogy` and `mysql2`
 - Create the tables using bare SQL from `lib/pecorino/schema`. New tables use the `key` as primary key and `timestamptz` on PostgreSQL. Tables created by earlier versions continue to work.
 - Fix concurrent conditional fillups on PostgreSQL accepting more tokens than the bucket can hold, or raising a `NotNullViolation`
 - Fix `fillup` on PostgreSQL and SQLite losing tokens if the bucket had leaked out before the call

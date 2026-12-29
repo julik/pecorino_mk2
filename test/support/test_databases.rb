@@ -8,9 +8,18 @@ require "tmpdir"
 module TestDatabases
   DATABASE_NAME = "pecorino_test_#{Process.pid}_#{SecureRandom.hex(2)}"
   POSTGRES_URL = ENV.fetch("PECORINO_POSTGRES_URL", "postgres://postgres:postgres@127.0.0.1:25432")
+  MYSQL_ADDRESS = ENV.fetch("PECORINO_MYSQL_URL", "mysql://root:root@127.0.0.1:23306").delete_prefix("mysql://")
   REDIS_URL = ENV.fetch("PECORINO_REDIS_URL", "redis://127.0.0.1:26379")
 
   class PostgresRecord < ActiveRecord::Base
+    self.abstract_class = true
+  end
+
+  class TrilogyRecord < ActiveRecord::Base
+    self.abstract_class = true
+  end
+
+  class Mysql2Record < ActiveRecord::Base
     self.abstract_class = true
   end
 
@@ -22,6 +31,14 @@ module TestDatabases
     @postgres ||= PostgresRecord.tap { |model_class| create_on_server(model_class, POSTGRES_URL, "postgres") }
   end
 
+  def self.mysql_via_trilogy
+    @mysql_via_trilogy ||= TrilogyRecord.tap { |model_class| create_on_server(model_class, "trilogy://#{MYSQL_ADDRESS}", "mysql", suffix: "_t") }
+  end
+
+  def self.mysql_via_mysql2
+    @mysql_via_mysql2 ||= Mysql2Record.tap { |model_class| create_on_server(model_class, "mysql2://#{MYSQL_ADDRESS}", "mysql", suffix: "_m") }
+  end
+
   def self.sqlite
     @sqlite ||= SqliteRecord.tap do |model_class|
       dir = Dir.mktmpdir("pecorino")
@@ -31,14 +48,15 @@ module TestDatabases
     end
   end
 
-  def self.create_on_server(model_class, server_url, maintenance_database)
+  def self.create_on_server(model_class, server_url, maintenance_database, suffix: "")
+    database_name = DATABASE_NAME + suffix
     model_class.establish_connection("#{server_url}/#{maintenance_database}")
-    model_class.connection_pool.with_connection { |c| c.create_database(DATABASE_NAME) }
-    model_class.establish_connection("#{server_url}/#{DATABASE_NAME}")
+    model_class.connection_pool.with_connection { |c| c.create_database(database_name) }
+    model_class.establish_connection("#{server_url}/#{database_name}")
 
     Minitest.after_run do
       model_class.establish_connection("#{server_url}/#{maintenance_database}")
-      model_class.connection_pool.with_connection { |c| c.drop_database(DATABASE_NAME) }
+      model_class.connection_pool.with_connection { |c| c.drop_database(database_name) }
     end
   end
 end

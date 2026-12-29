@@ -36,6 +36,13 @@ module DatabaseAdapterTestMethods
     end
   end
 
+  def test_adapter_is_detected_from_the_main_database
+    ActiveRecord::Base.establish_connection(model_class.connection_db_config.configuration_hash)
+    assert_instance_of adapter_class, Pecorino.adapter
+  ensure
+    ActiveRecord::Base.remove_connection
+  end
+
   def test_create_tables_is_reversible
     migrate(:down)
     refute_predicate self, :tables_exist?
