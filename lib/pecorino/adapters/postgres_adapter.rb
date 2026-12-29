@@ -113,7 +113,9 @@ class Pecorino::Adapters::PostgresAdapter
     # This is more performant than SERIALIZABLE or REPEATABLE READ while still preventing race conditions.
     with_connection do |connection|
       connection.uncached do
-        connection.transaction(isolation: :read_committed) do
+        # Isolation can only be set on the outermost transaction, and the caller may have opened one already
+        transaction_options = connection.transaction_open? ? {} : {isolation: :read_committed}
+        connection.transaction(**transaction_options) do
           # Step 1: Ensure the row exists (this serializes concurrent inserts)
           insert_sql = @model_class.sanitize_sql_array([<<~SQL, query_params])
             INSERT INTO pecorino_leaky_buckets

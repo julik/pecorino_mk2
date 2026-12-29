@@ -67,6 +67,38 @@ class PostgresAdapterTest < ActiveSupport::TestCase
     assert true
   end
 
+  def test_conditional_fillup_inside_an_open_transaction
+    ActiveRecord::Base.transaction do
+      _, _, did_accept = adapter.add_tokens_conditionally(key: random_key, capacity: 1, leak_rate: 1, n_tokens: 1)
+      assert did_accept
+    end
+  end
+
+  def test_concurrent_conditional_fillups_accept_no_more_than_capacity
+    key = random_key
+    ActiveRecord::Base.connection_pool.disconnect!
+    readers = 4.times.map do
+      reader, writer = IO.pipe
+      fork do
+        reader.close
+        self.class.establish_connection(encoding: "unicode", database: SEED_DB_NAME.call)
+        n_accepted = 30.times.count do
+          adapter.add_tokens_conditionally(key: key, capacity: 50, leak_rate: 0.0001, n_tokens: 1).last
+        end
+        writer.write(n_accepted.to_s)
+        writer.close
+      ensure
+        exit!(0) # Do not run the Minitest hooks of the parent
+      end
+      writer.close
+      reader
+    end
+    n_accepted_per_process = readers.map { |reader| Integer(reader.read) }
+    Process.waitall
+
+    assert_equal 50, n_accepted_per_process.sum
+  end
+
   Minitest.after_run do
     ActiveRecord::Base.connection.close
     establish_connection(database: "postgres")
