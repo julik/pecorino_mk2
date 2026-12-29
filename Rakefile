@@ -3,9 +3,6 @@
 require "bundler/gem_tasks"
 require "rake/testtask"
 require "standard/rake"
-require "yard"
-
-YARD::Rake::YardocTask.new(:doc)
 
 Rake::TestTask.new(:test) do |t|
   t.libs << "test"
@@ -13,17 +10,18 @@ Rake::TestTask.new(:test) do |t|
   t.test_files = FileList["test/**/*_test.rb"]
 end
 
-task :format do
-  `bundle exec standardrb --fix`
-  `bundle exec magic_frozen_string_literal .`
+desc "Generate the documentation"
+task :doc do
+  sh "bundle exec yard doc"
 end
 
+desc "Generate the RBI and RBS typedefs"
 task :generate_typedefs do
-  `bundle exec sord rbi/pecorino.rbi`
-  `bundle exec sord rbi/pecorino.rbs`
+  sh "bundle exec sord rbi/pecorino.rbi"
+  sh "bundle exec sord rbi/pecorino.rbs"
 end
 
-task default: [:test, :standard, :generate_typedefs]
+task default: [:test, :standard]
 
 # When building the gem, generate typedefs beforehand,
 # so that they get included

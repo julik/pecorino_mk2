@@ -1,4 +1,14 @@
-- Make sure `conditional_fillup` does not make the bucket exceed capacity due to data races / rapid queries.
+## 1.0.0
+
+- **BREAKING CHANGE** The gem is now called `pecorino_mk2`. The module is still called `Pecorino`.
+- **BREAKING CHANGE** Require Ruby 3.2 and Rails 7.2 or newer
+- Create the tables using bare SQL from `lib/pecorino/schema`. New tables use the `key` as primary key and `timestamptz` on PostgreSQL. Tables created by earlier versions continue to work.
+- Fix concurrent conditional fillups on PostgreSQL accepting more tokens than the bucket can hold, or raising a `NotNullViolation`
+- Fix `fillup` on PostgreSQL and SQLite losing tokens if the bucket had leaked out before the call
+- Fix a conditional fillup with 0 tokens getting rejected on PostgreSQL and SQLite
+- Fix `prune!` not deleting anything on SQLite. Leaky buckets last touched by an earlier version will not get pruned until they are touched again.
+- Fix `prune!` of the memory adapter deleting buckets which are still in use
+- Do not write to the database when a conditional fillup is rejected
 
 ## 0.7.4
 

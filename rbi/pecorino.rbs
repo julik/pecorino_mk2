@@ -8,9 +8,9 @@ module Pecorino
   def self.prune!: () -> untyped
 
   # sord warn - ActiveRecord::SchemaMigration wasn't able to be resolved to a constant in this project
-  # Creates the tables and indexes needed for Pecorino. Call this from your migrations like so:
+  # Creates the tables and indexes needed for Pecorino, using the SQL from `lib/pecorino/schema`. Call this from your migrations like so:
   # 
-  #     class CreatePecorinoTables < ActiveRecord::Migration[7.0]
+  #     class CreatePecorinoTables < ActiveRecord::Migration[8.1]
   #       def change
   #         Pecorino.create_tables(self)
   #       end
@@ -280,133 +280,124 @@ module Pecorino
       end
     end
 
-    class SqliteAdapter
-      include Pecorino::Adapters::ConnectionShim
+    # Stores leaky buckets and blocks in SQLite.
+    # 
+    # With a server database, it is really important to use the clock of the database itself so
+    # that concurrent requests will see consistent bucket level calculations. Since SQLite is
+    # actually in-process, there is no point using DB functions - and besides, SQLite reduces
+    # the time precision to the nearest millisecond - and the calculations with timestamps are
+    # obtuse. Therefore we can use the current time inside the Ruby VM - it doesn't matter all that
+    # much but saves us on writing some gnarly SQL to have SQLite produce consistent precise timestamps.
+    class SqliteAdapter < Pecorino::Adapters::DatabaseAdapter
+      SCHEMA_FILENAME: untyped
+      TRANSACTION_ISOLATION: untyped
+      STATE_SQL: untyped
+      ENSURE_BUCKET_SQL: untyped
+      LOCK_BUCKET_SQL: untyped
+      STORE_LEVEL_SQL: untyped
+      SET_BLOCK_SQL: untyped
+      BLOCKED_UNTIL_SQL: untyped
+      PRUNE_BLOCKS_SQL: untyped
+      PRUNE_BUCKETS_SQL: untyped
+      SCHEMA_DIR: untyped
 
-      # sord omit - no YARD type given for "model_class", using untyped
-      def initialize: (untyped model_class) -> void
-
-      # sord omit - no YARD type given for "key:", using untyped
-      # sord omit - no YARD type given for "capacity:", using untyped
-      # sord omit - no YARD type given for "leak_rate:", using untyped
+      # sord duck - #to_f looks like a duck type, replacing with untyped
+      # sord warn - "Active Support Duration" does not appear to be a type
       # sord omit - no YARD return type given, using untyped
-      def state: (key: untyped, capacity: untyped, leak_rate: untyped) -> untyped
+      def set_block: (key: String, block_for: (untyped | SORD_ERROR_ActiveSupportDuration)) -> untyped
 
-      # sord omit - no YARD type given for "key:", using untyped
-      # sord omit - no YARD type given for "capacity:", using untyped
-      # sord omit - no YARD type given for "leak_rate:", using untyped
-      # sord omit - no YARD type given for "n_tokens:", using untyped
       # sord omit - no YARD return type given, using untyped
+      def blocked_until: (key: String) -> untyped
+
+      # sord omit - no YARD type given for "statement", using untyped
+      # sord omit - no YARD type given for "params", using untyped
+      # sord omit - no YARD return type given, using untyped
+      def sql: (untyped statement, ?untyped params) -> untyped
+    end
+
+    # Contains everything the SQL adapters have in common. A subclass furnishes the SQL statements for its
+    # database as constants, and a schema file with bare SQL in `lib/pecorino/schema`
+    class DatabaseAdapter < Pecorino::Adapters::BaseAdapter
+      SCHEMA_DIR: untyped
+      TRANSACTION_ISOLATION: untyped
+
+      # _@param_ `model_class` — the ActiveRecord class whose connection pool is going to be used
+      def initialize: (Class model_class) -> void
+
+      def state: (key: String, capacity: Float, leak_rate: Float) -> ::Array[untyped]
+
       def add_tokens: (
-                        key: untyped,
-                        capacity: untyped,
-                        leak_rate: untyped,
-                        n_tokens: untyped
-                      ) -> untyped
+                        key: String,
+                        capacity: Float,
+                        leak_rate: Float,
+                        n_tokens: Float
+                      ) -> ::Array[untyped]
 
-      # sord omit - no YARD type given for "key:", using untyped
-      # sord omit - no YARD type given for "capacity:", using untyped
-      # sord omit - no YARD type given for "leak_rate:", using untyped
-      # sord omit - no YARD type given for "n_tokens:", using untyped
-      # sord omit - no YARD return type given, using untyped
       def add_tokens_conditionally: (
-                                      key: untyped,
-                                      capacity: untyped,
-                                      leak_rate: untyped,
-                                      n_tokens: untyped
-                                    ) -> untyped
+                                      key: String,
+                                      capacity: Float,
+                                      leak_rate: Float,
+                                      n_tokens: Float
+                                    ) -> ::Array[untyped]
 
-      # sord omit - no YARD type given for "key:", using untyped
-      # sord omit - no YARD type given for "block_for:", using untyped
-      # sord omit - no YARD return type given, using untyped
-      def set_block: (key: untyped, block_for: untyped) -> untyped
-
-      # sord omit - no YARD type given for "key:", using untyped
-      # sord omit - no YARD return type given, using untyped
-      def blocked_until: (key: untyped) -> untyped
-
-      # sord omit - no YARD return type given, using untyped
-      def prune: () -> untyped
+      # Returns the SQL which creates the Pecorino tables and indexes. It can also be fed to the console client
+      # of your database.
+      def schema_sql: () -> String
 
       # sord omit - no YARD type given for "active_record_schema", using untyped
       # sord omit - no YARD return type given, using untyped
+      # Creates the tables, or removes them if the migration is being rolled back.
       def create_tables: (untyped active_record_schema) -> untyped
 
-      # sord omit - no YARD type given for "*args", using untyped
+      def prune: () -> void
+
+      # sord omit - no YARD type given for "key", using untyped
+      # sord omit - no YARD type given for "capacity", using untyped
+      # sord omit - no YARD type given for "leak_rate", using untyped
       # sord omit - no YARD return type given, using untyped
-      def sanitize_sql_array: (*untyped args) -> untyped
+      # Locks the bucket, yields the level it has leaked to and stores the level returned from the block. If the block
+      # returns nil the fillup is rejected. There is nothing to store then, as the bucket just continues to leak.
+      def update_bucket: (untyped key, untyped capacity, untyped leak_rate) -> untyped
 
       # sord omit - no YARD return type given, using untyped
+      def schema_statements: () -> untyped
+
+      # sord omit - no YARD type given for "statement", using untyped
+      # sord omit - no YARD type given for "params", using untyped
+      # sord omit - no YARD return type given, using untyped
+      def sql: (untyped statement, ?untyped params) -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      # The AR query cache will see our queries as repeats and will not call into the database,
+      # thus the clock would be frozen between calls. We don't want that here.
+      # See https://stackoverflow.com/questions/73184531/why-would-postgres-clock-timestamp-freeze-inside-a-rails-unit-test
       def with_connection: () -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def transaction: () -> untyped
     end
 
-    module ConnectionShim
-      # sord omit - no YARD type given for "*args", using untyped
+    # Stores leaky buckets and blocks in PostgreSQL
+    class PostgresAdapter < Pecorino::Adapters::DatabaseAdapter
+      SCHEMA_FILENAME: untyped
+      STATE_SQL: untyped
+      ENSURE_BUCKET_SQL: untyped
+      LOCK_BUCKET_SQL: untyped
+      STORE_LEVEL_SQL: untyped
+      SET_BLOCK_SQL: untyped
+      BLOCKED_UNTIL_SQL: untyped
+      PRUNE_BLOCKS_SQL: untyped
+      PRUNE_BUCKETS_SQL: untyped
+      SCHEMA_DIR: untyped
+      TRANSACTION_ISOLATION: untyped
+
+      # sord duck - #to_f looks like a duck type, replacing with untyped
+      # sord warn - "Active Support Duration" does not appear to be a type
       # sord omit - no YARD return type given, using untyped
-      def sanitize_sql_array: (*untyped args) -> untyped
-
-      # sord omit - no YARD return type given, using untyped
-      def with_connection: () -> untyped
-    end
-
-    class PostgresAdapter
-      include Pecorino::Adapters::ConnectionShim
-
-      # sord omit - no YARD type given for "model_class", using untyped
-      def initialize: (untyped model_class) -> void
-
-      # sord omit - no YARD type given for "key:", using untyped
-      # sord omit - no YARD type given for "capacity:", using untyped
-      # sord omit - no YARD type given for "leak_rate:", using untyped
-      # sord omit - no YARD return type given, using untyped
-      def state: (key: untyped, capacity: untyped, leak_rate: untyped) -> untyped
-
-      # sord omit - no YARD type given for "key:", using untyped
-      # sord omit - no YARD type given for "capacity:", using untyped
-      # sord omit - no YARD type given for "leak_rate:", using untyped
-      # sord omit - no YARD type given for "n_tokens:", using untyped
-      # sord omit - no YARD return type given, using untyped
-      def add_tokens: (
-                        key: untyped,
-                        capacity: untyped,
-                        leak_rate: untyped,
-                        n_tokens: untyped
-                      ) -> untyped
-
-      # sord omit - no YARD type given for "key:", using untyped
-      # sord omit - no YARD type given for "capacity:", using untyped
-      # sord omit - no YARD type given for "leak_rate:", using untyped
-      # sord omit - no YARD type given for "n_tokens:", using untyped
-      # sord omit - no YARD return type given, using untyped
-      def add_tokens_conditionally: (
-                                      key: untyped,
-                                      capacity: untyped,
-                                      leak_rate: untyped,
-                                      n_tokens: untyped
-                                    ) -> untyped
-
-      # sord omit - no YARD type given for "key:", using untyped
-      # sord omit - no YARD type given for "block_for:", using untyped
-      # sord omit - no YARD return type given, using untyped
-      def set_block: (key: untyped, block_for: untyped) -> untyped
-
-      # sord omit - no YARD type given for "key:", using untyped
-      # sord omit - no YARD return type given, using untyped
-      def blocked_until: (key: untyped) -> untyped
+      def set_block: (key: String, block_for: (untyped | SORD_ERROR_ActiveSupportDuration)) -> untyped
 
       # sord omit - no YARD return type given, using untyped
-      def prune: () -> untyped
-
-      # sord omit - no YARD type given for "active_record_schema", using untyped
-      # sord omit - no YARD return type given, using untyped
-      def create_tables: (untyped active_record_schema) -> untyped
-
-      # sord omit - no YARD type given for "*args", using untyped
-      # sord omit - no YARD return type given, using untyped
-      def sanitize_sql_array: (*untyped args) -> untyped
-
-      # sord omit - no YARD return type given, using untyped
-      def with_connection: () -> untyped
+      def blocked_until: (key: String) -> untyped
     end
   end
 
