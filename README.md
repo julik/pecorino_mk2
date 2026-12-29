@@ -7,7 +7,7 @@ Pecorino is a rate limiter based on the concept of leaky buckets, or more specif
 Pecorino is designed to integrate seamlessly into any Rails application, and will use either:
 
 * A memory store (good enough if you have just 1 process)
-* A PostgreSQL or SQLite database (at the moment there is no MySQL support, we would be delighted if you could add it)
+* A PostgreSQL, MySQL or SQLite database
 * A Redis instance
 
 If you would like to know more about the leaky bucket algorithm: [this article](http://live.julik.nl/2022/08/the-unreasonable-effectiveness-of-leaky-buckets) or the [Wikipedia article](https://en.wikipedia.org/wiki/Leaky_bucket) are both good starting points. [This Wikipedia article](https://en.wikipedia.org/wiki/Generic_cell_rate_algorithm) describes the generic cell rate algorithm in more detail as well.
@@ -169,6 +169,8 @@ end
 Note also that this behaviour might be desirable for your use case (that the throttle and the data update together in
 a transactional manner) – it just helps to be aware of it.
 
+On MySQL there is one more thing to be aware of: with the default `REPEATABLE READ` isolation, a transaction which has already read something will not see blocks set by others after that. The fillups are not affected, because they lock the bucket and always use its current level. Bucket keys on MySQL can be at most 255 characters long.
+
 ## Using just the leaky bucket
 
 Sometimes you don't want to use a throttle, but you want to track the amount added to the leaky bucket over time. A lower-level abstraction is available for that purpose in the form of the `LeakyBucket` class. It will not raise any exceptions and will not install blocks, but will permit you to track a bucket's state over time:
@@ -252,7 +254,7 @@ $ docker compose up --wait
 $ bundle exec rake
 ```
 
-To use other databases set `PECORINO_POSTGRES_URL` and `PECORINO_REDIS_URL`. To test with a specific Rails version set `RAILS_VERSION`, for example `RAILS_VERSION="~> 7.2.0" bundle update`.
+To use other databases set `PECORINO_POSTGRES_URL`, `PECORINO_MYSQL_URL` and `PECORINO_REDIS_URL`. To test with a specific Rails version set `RAILS_VERSION`, for example `RAILS_VERSION="~> 7.2.0" bundle update`.
 
 ## Contributing
 

@@ -132,6 +132,97 @@ module Pecorino
       def create_tables(active_record_schema); end
     end
 
+    # Stores leaky buckets and blocks in MySQL. Works with both the `trilogy` and the `mysql2` driver.
+    # 
+    # There is no RETURNING in MySQL, so everything that writes has to do so in a transaction and
+    # read the values back. All timestamps are in UTC regardless of the time zone of the connection.
+    class MysqlAdapter < Pecorino::Adapters::DatabaseAdapter
+      SCHEMA_FILENAME = T.let("mysql.sql", T.untyped)
+      STATE_SQL = T.let(<<~SQL, T.untyped)
+  SELECT
+    LEAST(
+      :capacity + 0.0,
+      GREATEST(0.0, level - GREATEST(0.0, TIMESTAMPDIFF(MICROSECOND, last_touched_at, UTC_TIMESTAMP(6)) / 1e6) * :leak_rate)
+    )
+  FROM pecorino_leaky_buckets
+  WHERE `key` = :key
+SQL
+      ENSURE_BUCKET_SQL = T.let(<<~SQL, T.untyped)
+  INSERT INTO pecorino_leaky_buckets
+    (`key`, last_touched_at, may_be_deleted_after, level)
+  VALUES
+    (:key, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6) + INTERVAL :delete_after_s SECOND, 0.0)
+  ON DUPLICATE KEY UPDATE level = level
+SQL
+      LOCK_BUCKET_SQL = T.let(<<~SQL, T.untyped)
+  SELECT
+    GREATEST(0.0, level - GREATEST(0.0, TIMESTAMPDIFF(MICROSECOND, last_touched_at, UTC_TIMESTAMP(6)) / 1e6) * :leak_rate) AS level_after_leak,
+    CAST(UTC_TIMESTAMP(6) AS CHAR) AS touched_at -- a String, so that ActiveRecord does not touch the precision or the time zone
+  FROM pecorino_leaky_buckets
+  WHERE `key` = :key
+  FOR UPDATE
+SQL
+      STORE_LEVEL_SQL = T.let(<<~SQL, T.untyped)
+  UPDATE pecorino_leaky_buckets SET
+    level = :level,
+    last_touched_at = :touched_at,
+    may_be_deleted_after = CAST(:touched_at AS DATETIME(6)) + INTERVAL :delete_after_s SECOND
+  WHERE `key` = :key
+SQL
+      SET_BLOCK_SQL = T.let(<<~SQL, T.untyped)
+  INSERT INTO pecorino_blocks
+    (`key`, blocked_until)
+  VALUES
+    (:key, UTC_TIMESTAMP(6) + INTERVAL :block_for SECOND)
+  ON DUPLICATE KEY UPDATE
+    blocked_until = GREATEST(blocked_until, UTC_TIMESTAMP(6) + INTERVAL :block_for SECOND)
+SQL
+      LOCK_BLOCK_SQL = T.let(<<~SQL, T.untyped)
+  SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01', blocked_until) / 1e6
+  FROM pecorino_blocks
+  WHERE `key` = :key
+  FOR UPDATE
+SQL
+      BLOCKED_UNTIL_SQL = T.let(<<~SQL, T.untyped)
+  SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01', blocked_until) / 1e6
+  FROM pecorino_blocks
+  WHERE `key` = :key AND blocked_until >= UTC_TIMESTAMP(6)
+SQL
+      EXPIRED_BLOCKS_SQL = T.let("SELECT `key` FROM pecorino_blocks WHERE blocked_until < UTC_TIMESTAMP(6) LIMIT 1000 FOR UPDATE SKIP LOCKED", T.untyped)
+      EXPIRED_BUCKETS_SQL = T.let("SELECT `key` FROM pecorino_leaky_buckets WHERE may_be_deleted_after < UTC_TIMESTAMP(6) LIMIT 1000 FOR UPDATE SKIP LOCKED", T.untyped)
+      MAX_DEADLOCK_RETRIES = T.let(10, T.untyped)
+      SCHEMA_DIR = T.let(File.expand_path("../schema", __dir__), T.untyped)
+      TRANSACTION_ISOLATION = T.let(:read_committed, T.untyped)
+
+      # sord duck - #to_f looks like a duck type, replacing with untyped
+      # sord warn - "Active Support Duration" does not appear to be a type
+      # sord omit - no YARD return type given, using untyped
+      sig { params(key: String, block_for: T.any(T.untyped, SORD_ERROR_ActiveSupportDuration)).returns(T.untyped) }
+      def set_block(key:, block_for:); end
+
+      # sord omit - no YARD return type given, using untyped
+      sig { params(key: String).returns(T.untyped) }
+      def blocked_until(key:); end
+
+      # sord omit - no YARD return type given, using untyped
+      # A DELETE by expiry locks the index on the expiry first and the row second. Fillups lock in reverse order, so the
+      # two would deadlock. Skipping the rows which are in use means that pruning never has to wait for a lock.
+      sig { returns(T.untyped) }
+      def prune; end
+
+      # sord omit - no YARD type given for "table_name", using untyped
+      # sord omit - no YARD type given for "expired_keys_sql", using untyped
+      # sord omit - no YARD return type given, using untyped
+      sig { params(table_name: T.untyped, expired_keys_sql: T.untyped).returns(T.untyped) }
+      def delete_expired(table_name, expired_keys_sql); end
+
+      # sord omit - no YARD return type given, using untyped
+      # InnoDB may still deadlock if a row gets deleted and inserted again by multiple transactions at once, and expects us
+      # to retry. If the caller has opened the transaction only they can do that, since all of it has been rolled back.
+      sig { returns(T.untyped) }
+      def transaction; end
+    end
+
     # An adapter for storing Pecorino leaky buckets and blocks in Redis. It uses Lua
     # to enforce atomicity for leaky bucket operations
     class RedisAdapter < Pecorino::Adapters::BaseAdapter

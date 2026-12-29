@@ -27,18 +27,19 @@ jobs:
       - run: gem build pecorino_mk2.gemspec
 
   test:
-    name: Ruby ${{ matrix.ruby }}, Rails ${{ matrix.rails }}, PG ${{ matrix.postgres }}
+    name: Ruby ${{ matrix.ruby }}, Rails ${{ matrix.rails }}, PG ${{ matrix.postgres }}, MySQL ${{ matrix.mysql }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {ruby: "3.2", rails: "7.2", postgres: "14"}
-          - {ruby: "4", rails: "8.1", postgres: "18"} # the latest released 4.x
+          - {ruby: "3.2", rails: "7.2", postgres: "14", mysql: "8.0"}
+          - {ruby: "4", rails: "8.1", postgres: "18", mysql: "8.4"} # the latest released 4.x
     env:
       RAILS_VERSION: ~> ${{ matrix.rails }}.0
       POSTGRES_VERSION: ${{ matrix.postgres }}
+      MYSQL_VERSION: ${{ matrix.mysql }}
       BUNDLE_WITHOUT: docs
     steps:
       - uses: actions/checkout@v7

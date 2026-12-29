@@ -16,6 +16,7 @@ module Pecorino
     autoload :BaseAdapter, "pecorino/adapters/base_adapter"
     autoload :DatabaseAdapter, "pecorino/adapters/database_adapter"
     autoload :MemoryAdapter, "pecorino/adapters/memory_adapter"
+    autoload :MysqlAdapter, "pecorino/adapters/mysql_adapter"
     autoload :PostgresAdapter, "pecorino/adapters/postgres_adapter"
     autoload :SqliteAdapter, "pecorino/adapters/sqlite_adapter"
     autoload :RedisAdapter, "pecorino/adapters/redis_adapter"
@@ -71,6 +72,8 @@ module Pecorino
     case adapter_name
     when /postgres/i
       Pecorino::Adapters::PostgresAdapter.new(model_class)
+    when /mysql|trilogy/i
+      Pecorino::Adapters::MysqlAdapter.new(model_class)
     when /sqlite/i
       Pecorino::Adapters::SqliteAdapter.new(model_class)
     else

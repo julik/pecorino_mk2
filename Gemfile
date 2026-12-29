@@ -8,11 +8,13 @@ gemspec
 gem "activerecord", ENV["RAILS_VERSION"] if ENV["RAILS_VERSION"]
 
 gem "minitest", "~> 5.0"
+gem "mysql2"
 gem "pg"
 gem "rake", "~> 13.0"
 gem "redis", "~> 5"
 gem "sqlite3"
 gem "standard"
+gem "trilogy"
 
 group :docs do
   gem "redcarpet"
