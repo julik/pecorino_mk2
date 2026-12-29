@@ -1,0 +1,54 @@
+# frozen_string_literal: true
+
+# Hammers one bucket from multiple processes. The bucket barely leaks, so the number of accepted fillups is known
+# exactly - and will be off if two processes manage to compute from the same level
+module ConcurrencyTestMethods
+  N_PROCESSES = 6
+  N_FILLUPS = 40
+  CAPACITY = 100
+
+  def test_concurrent_conditional_fillups_accept_exactly_up_to_capacity
+    3.times do
+      key = random_key
+      n_accepted = in_processes do |adapter|
+        N_FILLUPS.times.count do
+          adapter.add_tokens_conditionally(key: key, capacity: CAPACITY, leak_rate: 0.0001, n_tokens: 1).last
+        end
+      end
+      assert_equal CAPACITY, n_accepted.sum
+    end
+  end
+
+  def test_concurrent_fillups_do_not_get_lost
+    key = random_key
+    in_processes do |adapter|
+      N_FILLUPS.times { adapter.add_tokens(key: key, capacity: 1000, leak_rate: 0.0001, n_tokens: 1) }
+    end
+    level, _ = adapter.state(key: key, capacity: 1000, leak_rate: 0.0001)
+    assert_in_delta N_PROCESSES * N_FILLUPS, level, 0.1
+  end
+
+  def in_processes
+    readers = N_PROCESSES.times.map do
+      reader, writer = IO.pipe
+      fork do
+        reader.close
+        result = begin
+          yield(create_adapter)
+        rescue => e
+          "#{e.class}: #{e.message}"
+        end
+        writer.write(Marshal.dump(result))
+        writer.close
+      ensure
+        exit!(0) # skips the Minitest hooks inherited from the parent
+      end
+      writer.close
+      reader
+    end
+    results = readers.map { |reader| Marshal.load(reader.read) }
+    Process.waitall
+    assert_empty results.grep(String)
+    results
+  end
+end

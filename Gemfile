@@ -2,16 +2,21 @@
 
 source "https://rubygems.org"
 
-ruby ">= 3.0"
 gemspec
 
-gem "pg"
-gem "sqlite3"
-gem "activesupport", ">= 8"
-gem "rake", "~> 13.0"
+# CI sets this to test with a specific Rails version, "~> 7.2.0" for example
+gem "activerecord", ENV["RAILS_VERSION"] if ENV["RAILS_VERSION"]
+
 gem "minitest", "~> 5.0"
-gem "redis", "~> 5", "< 6"
-gem "yard"
+gem "pg"
+gem "rake", "~> 13.0"
+gem "redis", "~> 5"
+gem "sqlite3"
 gem "standard"
-gem "sord"
-gem "redcarpet"
+
+group :docs do
+  gem "redcarpet"
+  gem "prism", "< 2" # sord cannot parse the typedefs shipped with 2.x
+  gem "sord"
+  gem "yard"
+end

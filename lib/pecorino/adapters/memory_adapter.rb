@@ -102,7 +102,7 @@ class Pecorino::Adapters::MemoryAdapter
 
     @buckets.keys.each do |key|
       @lock.with(key) do
-        _level, expire_at_monotonic = @buckets[key]
+        _level, _last_touched_at, expire_at_monotonic = @buckets[key]
         @buckets.delete(key) if expire_at_monotonic && expire_at_monotonic < now_monotonic
       end
     end

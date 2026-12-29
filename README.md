@@ -1,4 +1,6 @@
-# Pecorino
+# Pecorino mk2
+
+This is the actively maintained version of [pecorino](https://rubygems.org/gems/pecorino), by its original author. The gem is called `pecorino_mk2`, the module is still called `Pecorino`.
 
 Pecorino is a rate limiter based on the concept of leaky buckets, or more specifically - based on the [generic cell rate](https://brandur.org/rate-limiting) algorithm. It uses your DB as the storage backend for the throttles. It is compact, easy to install, and does not require additional infrastructure. The approach used by Pecorino has been previously used by [prorate](https://github.com/WeTransfer/prorate) with Redis, and that approach has proven itself.
 
@@ -15,7 +17,7 @@ If you would like to know more about the leaky bucket algorithm: [this article](
 Add this line to your application's Gemfile:
 
 ```ruby
-gem 'pecorino'
+gem "pecorino_mk2"
 ```
 
 And then execute:
@@ -23,6 +25,14 @@ And then execute:
     $ bundle install
     $ bin/rails g pecorino:install
     $ bin/rails db:migrate
+
+The tables get created using bare SQL. If you do not use Rails migrations, feed the file for your database from [lib/pecorino/schema](lib/pecorino/schema) to it directly:
+
+    $ psql my_database < lib/pecorino/schema/postgres.sql
+
+### Upgrading from pecorino 0.7.x
+
+Replace `pecorino` with `pecorino_mk2` in your Gemfile - do not use both, since they define the same module. You need at least Ruby 3.2 and Rails 7.2. The tables you already have will continue to work, there is no need to migrate them.
 
 ## Usage
 
@@ -64,7 +74,7 @@ return render :capacity_exceeded unless throttle.able_to_accept?
 If you are dealing with a metered resource (like throughput, money, amount of storage...) you can supply the number of tokens to either `request!` or `able_to_accept?` to indicate the desired top-up of the leaky bucket. For example, if you are maintaining user wallets and want to ensure no more than 100 dollars may be taken from the wallet within a certain amount of time, you can do it like so:
 
 ```ruby
-throttle = Pecorino::Throttle.new(key: "wallet_t_#{current_user.id}", over_time_: 1.hour, capacity: 100, block_for: 3.hours)
+throttle = Pecorino::Throttle.new(key: "wallet_t_#{current_user.id}", over_time: 1.hour, capacity: 100, block_for: 3.hours)
 throttle.request!(20) # Attempt to withdraw 20 dollars
 throttle.request!(20) # Attempt to withdraw 20 dollars more
 throttle.request!(20) # Attempt to withdraw 20 dollars more
@@ -78,7 +88,7 @@ throttle.request!(2) # Attempt to withdraw 2 dollars more, will raise `Throttled
 You can use Pecorino to avoid nuisance alerting - use it to limit the alert rate:
 
 ```ruby
-alert_nuisance_t = Pecorino::Throttle.new(key: "disk-full-alert", over_time_: 2.hours, capacity: 1, block_for: 2.hours)
+alert_nuisance_t = Pecorino::Throttle.new(key: "disk-full-alert", over_time: 2.hours, capacity: 1, block_for: 2.hours)
 alert_nuisance_t.throttled do
   Slack.alerts.deliver("Disk is full again! please investigate!")
 end
@@ -234,20 +244,19 @@ end
 
 ## Development
 
-After checking out the repo, run `bundle install` and then do the thing you need to do.
-
-**Note:** CI runs other Gemfiles, because we can't test all Ruby versions and Rails versions just by swapping Gemfiles. If you need to debug something with a particular Ruby and Rails version, do this:
+The databases for the tests run in Docker, on non-standard ports so that they do not clash with the ones you already have. CI uses the exact same setup.
 
 ```bash
-$ bundle rbenv local 2.7.7 && export BUNDLE_GEMFILE=gemfiles/Gemfile_ruby27_rails7 && bundle install
+$ bundle install
+$ docker compose up --wait
 $ bundle exec rake
 ```
 
-Then proceed as normal. Make sure to unset `BUNDLE_GEMFILE` when you are done. CI will run both the oldest supported dependencies and newest supported dependencies. 
+To use other databases set `PECORINO_POSTGRES_URL` and `PECORINO_REDIS_URL`. To test with a specific Rails version set `RAILS_VERSION`, for example `RAILS_VERSION="~> 7.2.0" bundle update`.
 
 ## Contributing
 
-Bug reports and pull requests are welcome on GitHub at https://github.com/cheddar-me/pecorino. This project is intended to be a safe, welcoming space for collaboration, and contributors are expected to adhere to the [code of conduct](https://github.com/cheddar-me/pecorino/blob/main/CODE_OF_CONDUCT.md).
+Bug reports and pull requests are welcome on GitHub at https://github.com/julik/pecorino_mk2. This project is intended to be a safe, welcoming space for collaboration, and contributors are expected to adhere to the [code of conduct](https://github.com/julik/pecorino_mk2/blob/main/CODE_OF_CONDUCT.md).
 
 ## License
 
@@ -255,4 +264,4 @@ The gem is available as open source under the terms of the [MIT License](https:/
 
 ## Code of Conduct
 
-Everyone interacting in the Pecorino project's codebases, issue trackers, chat rooms and mailing lists is expected to follow the [code of conduct](https://github.com/cheddar-me/pecorino/blob/main/CODE_OF_CONDUCT.md).
+Everyone interacting in the Pecorino project's codebases, issue trackers, chat rooms and mailing lists is expected to follow the [code of conduct](https://github.com/julik/pecorino_mk2/blob/main/CODE_OF_CONDUCT.md).

@@ -1,0 +1,21 @@
+# The databases for the tests, both for CI and for local use. Uses non-standard ports
+# so that it can run next to the databases you already have.
+#
+#   docker compose up --wait && bundle exec rake
+services:
+  postgres:
+    image: postgres:${POSTGRES_VERSION:-18}
+    environment:
+      POSTGRES_PASSWORD: postgres
+    ports: ["127.0.0.1:25432:5432"]
+    healthcheck:
+      test: pg_isready -U postgres -h 127.0.0.1
+      interval: 1s
+      retries: 60
+  redis:
+    image: redis:${REDIS_VERSION:-8}
+    ports: ["127.0.0.1:26379:6379"]
+    healthcheck:
+      test: redis-cli ping
+      interval: 1s
+      retries: 60

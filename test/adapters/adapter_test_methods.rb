@@ -15,7 +15,7 @@ module AdapterTestMethods
   end
 
   def random_key
-    Random.new(Minitest.seed).hex(4)
+    SecureRandom.hex(8)
   end
 
   def test_state_returns_zero_for_nonexistent_bucket
@@ -175,9 +175,8 @@ module AdapterTestMethods
   end
 
   def test_bucket_lifecycle_allows_conditional_fillup_after_leaking_out
-    rng = Random.new(Minitest.seed)
     12.times do |i|
-      key = rng.hex(4)
+      key = random_key
       capacity = 30
       leak_rate = capacity / 0.5
 
@@ -191,6 +190,40 @@ module AdapterTestMethods
       _, _, did_accept = adapter.add_tokens_conditionally(key: key, capacity: capacity, leak_rate: leak_rate, n_tokens: 1)
       assert did_accept, "Once the bucket has leaked out to 0 the fillup should be accepted again on iteration #{i}"
     end
+  end
+
+  def test_fillup_after_leaking_out_does_not_get_consumed_by_the_leak
+    key = random_key
+    adapter.add_tokens(key: key, capacity: 100, leak_rate: 10, n_tokens: 1)
+    sleep 0.5 # Enough for 5 tokens to leak out, but there is just 1
+    level, _ = adapter.add_tokens(key: key, capacity: 100, leak_rate: 10, n_tokens: 5)
+    assert_in_delta 5, level, LEVEL_DELTA
+  end
+
+  def test_conditional_fillup_with_zero_tokens_is_accepted
+    _, _, did_accept = adapter.add_tokens_conditionally(key: random_key, capacity: 1, leak_rate: 1, n_tokens: 0)
+    assert_equal true, did_accept
+  end
+
+  def test_rejected_fillups_do_not_slow_down_the_leak
+    key = random_key
+    started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    adapter.add_tokens(key: key, capacity: 100, leak_rate: 100, n_tokens: 100)
+    until Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at > 0.5
+      adapter.add_tokens_conditionally(key: key, capacity: 100, leak_rate: 100, n_tokens: 100)
+    end
+    level, _ = adapter.state(key: key, capacity: 100, leak_rate: 100)
+    assert_in_delta 100 - ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at) * 100), level, 5
+  end
+
+  def test_prune_retains_live_buckets_and_blocks
+    key = random_key
+    adapter.add_tokens(key: key, capacity: 100, leak_rate: 0.01, n_tokens: 50)
+    adapter.set_block(key: key, block_for: 60)
+    adapter.prune
+    level, _ = adapter.state(key: key, capacity: 100, leak_rate: 0.01)
+    assert_in_delta 50, level, LEVEL_DELTA
+    assert adapter.blocked_until(key: key)
   end
 
   def test_set_block_sets_a_block
@@ -235,27 +268,5 @@ module AdapterTestMethods
     # Both the leaky bucket and the block should have expired by now, and `prune` should not raise
     assert_nothing_raised { adapter.prune }
     assert_nil adapter.blocked_until(key: key)
-  end
-
-  def test_create_tables
-    raise "This has to either be a no-op in your test (if your adapter doesn't need any tables) or needs to be written"
-  end
-
-  def xtest_should_accept_threadsafe_conditional_fillups
-    k = random_key
-    capacity = 30
-    leak_rate = capacity / 0.5
-
-    threads = 3.times.map do
-      Thread.new do
-        9.times do
-          adapter.add_tokens_conditionally(key: k, leak_rate: leak_rate, capacity: capacity, n_tokens: 1)
-        end
-      end
-    end
-    threads.map(&:join)
-
-    level, _ = adapter.state(key: k, capacity: capacity, leak_rate: leak_rate)
-    assert_in_delta level, (3 * 9), LEVEL_DELTA
   end
 end

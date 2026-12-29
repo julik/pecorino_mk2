@@ -13,7 +13,8 @@ module Pecorino
   autoload :CachedThrottle, "pecorino/cached_throttle"
 
   module Adapters
-    autoload :ConnectionShim, "pecorino/adapters/connection_shim"
+    autoload :BaseAdapter, "pecorino/adapters/base_adapter"
+    autoload :DatabaseAdapter, "pecorino/adapters/database_adapter"
     autoload :MemoryAdapter, "pecorino/adapters/memory_adapter"
     autoload :PostgresAdapter, "pecorino/adapters/postgres_adapter"
     autoload :SqliteAdapter, "pecorino/adapters/sqlite_adapter"
@@ -28,9 +29,9 @@ module Pecorino
     adapter.prune
   end
 
-  # Creates the tables and indexes needed for Pecorino. Call this from your migrations like so:
+  # Creates the tables and indexes needed for Pecorino, using the SQL from `lib/pecorino/schema`. Call this from your migrations like so:
   #
-  #     class CreatePecorinoTables < ActiveRecord::Migration[7.0]
+  #     class CreatePecorinoTables < ActiveRecord::Migration[8.1]
   #       def change
   #         Pecorino.create_tables(self)
   #       end
@@ -76,6 +77,4 @@ module Pecorino
       raise "Pecorino does not support the #{adapter_name} database just yet"
     end
   end
-
-  @adapter = nil # Avoid "instance variable @adapter not initialized" warning on 2.7x
 end
