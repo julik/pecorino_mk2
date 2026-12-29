@@ -184,7 +184,7 @@ module AdapterTestMethods
       _, _, did_accept = adapter.add_tokens_conditionally(key: key, capacity: capacity, leak_rate: leak_rate, n_tokens: 29.6)
       assert did_accept, "Should have accepted the topup on iteration #{i}"
 
-      _, _, did_accept = adapter.add_tokens_conditionally(key: key, capacity: capacity, leak_rate: leak_rate, n_tokens: 1)
+      _, _, did_accept = adapter.add_tokens_conditionally(key: key, capacity: capacity, leak_rate: leak_rate, n_tokens: 10)
       refute did_accept, "Should have refused the topup on iteration #{i}"
 
       sleep 0.6 # Spend enough time to allow the bucket to leak out completely

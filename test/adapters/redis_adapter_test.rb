@@ -13,12 +13,13 @@ class RedisAdapterTest < ActiveSupport::TestCase
   end
 
   def key_prefix
-    "pecorino-test" + Random.new(Minitest.seed).bytes(4)
+    "pecorino-test" + Random.new(Minitest.seed).hex(4)
   end
 
   def delete_created_keys
     r = new_redis
-    r.del(r.keys(key_prefix + "*"))
+    keys = r.keys(key_prefix + "*")
+    r.del(keys) if keys.any?
   end
 
   def new_redis
