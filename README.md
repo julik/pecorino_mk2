@@ -273,6 +273,8 @@ fake_pecorino.fill!(key: "api", refusals: 2)
 assert_equal :delivered, deliver_with_retries # Succeeds with the 3rd attempt
 ```
 
+Every time your code finds the throttle blocked or full counts as a refusal, also if it only looks at the `state` of a bucket. If it does that in between the attempts call `drain!` from the stubbed `sleep` instead.
+
 Your code should not actually sleep between the attempts in a test, so stub that. If it waits in another thread call `drain!` to let it through.
 
 To test how a throttle recovers over time do not use `fill!`. Use it up with `assert_throttled_after`, and then `travel`. A throttle which was not filled this way, or was drained, behaves like it does in production.
