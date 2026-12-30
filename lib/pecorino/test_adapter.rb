@@ -194,6 +194,15 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
     @mutex.synchronize { @events.select { |event| event.number > after } }
   end
 
+  # What was meant to be filled, but did not get used afterwards
+  #
+  # @api private
+  def unused_fills
+    @mutex.synchronize do
+      @fills.reject { |fill| @events.any? { |event| event.number > fill.number && fill.subject.match?(event.key) } }.map(&:subject)
+    end
+  end
+
   # @api private
   def last_event_number
     @mutex.synchronize { @last_event_number }

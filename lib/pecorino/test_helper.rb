@@ -49,8 +49,8 @@ module Pecorino::TestHelper
       super
     ensure
       failures.grep_v(::Minitest::Skip).each do |failure|
-        note = Pecorino::TestAssertions::RefusalNote.for(@test_pecorino, failure.message) if @test_pecorino
-        failure.extend(Pecorino::TestAssertions::RefusalNote::Message).pecorino_note = note if note
+        note = Pecorino::TestAssertions::FailureNote.for(@test_pecorino, failure.message) if @test_pecorino
+        failure.extend(Pecorino::TestAssertions::FailureNote::Message).pecorino_note = note if note
       end
       uninstall_test_pecorino
     end
@@ -70,7 +70,7 @@ module Pecorino::TestHelper
       base.around do |example|
         install_test_pecorino
         example.run
-        note = Pecorino::TestAssertions::RefusalNote.for(@test_pecorino, example.exception.message) if example.exception && @test_pecorino
+        note = Pecorino::TestAssertions::FailureNote.for(@test_pecorino, example.exception.message) if example.exception && @test_pecorino
         example.metadata[:extra_failure_lines] = [*example.metadata[:extra_failure_lines], "", *note.lines(chomp: true)] if note
       ensure
         uninstall_test_pecorino

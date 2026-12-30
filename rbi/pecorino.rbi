@@ -1213,6 +1213,11 @@ SQL
     def events(after: 0); end
 
     # sord omit - no YARD return type given, using untyped
+    # What was meant to be filled, but did not get used afterwards
+    sig { returns(T.untyped) }
+    def unused_fills; end
+
+    # sord omit - no YARD return type given, using untyped
     sig { returns(T.untyped) }
     def last_event_number; end
 
@@ -2185,10 +2190,11 @@ SQL
       def blocks(key); end
     end
 
-    # If a test fails and there was a throttle refusing something, that may well be the reason - and quite a puzzle if all you see is a 429
+    # If a test fails and there was a throttle refusing something, that may well be the reason - and quite a puzzle if all you see is a 429.
+    # The opposite puzzle is a `fill!` for a throttle which nothing uses, where the 429 never comes.
     # 
     # @api private
-    module RefusalNote
+    module FailureNote
       TRAVEL_HINT = T.let("The block was about to end in less than a second. Rails cuts off the fraction when travelling, so if you wanted to arrive " \
 "at the end of it use `travel(duration, with_usec: true)`", T.untyped)
 
@@ -2197,6 +2203,18 @@ SQL
       # _@param_ `message` — what the test failed with. An assertion of ours may have said it all already.
       sig { params(adapter: T.untyped, message: String).returns(T.untyped) }
       def self.for(adapter, message); end
+
+      # sord omit - no YARD type given for "adapter", using untyped
+      # sord omit - no YARD type given for "message", using untyped
+      # sord omit - no YARD return type given, using untyped
+      sig { params(adapter: T.untyped, message: T.untyped).returns(T.untyped) }
+      def self.refusals(adapter, message); end
+
+      # sord omit - no YARD type given for "adapter", using untyped
+      # sord omit - no YARD type given for "message", using untyped
+      # sord omit - no YARD return type given, using untyped
+      sig { params(adapter: T.untyped, message: T.untyped).returns(T.untyped) }
+      def self.unused_fills(adapter, message); end
 
       # Gets mixed into the failures of Minitest. This has to be a module, as parallel tests marshal the failures.
       module Message

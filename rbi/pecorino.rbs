@@ -950,6 +950,10 @@ module Pecorino
     def events: (?after: untyped) -> untyped
 
     # sord omit - no YARD return type given, using untyped
+    # What was meant to be filled, but did not get used afterwards
+    def unused_fills: () -> untyped
+
+    # sord omit - no YARD return type given, using untyped
     def last_event_number: () -> untyped
 
     # sord omit - no YARD type given for "key", using untyped
@@ -1747,16 +1751,27 @@ module Pecorino
       def blocks: (untyped key) -> untyped
     end
 
-    # If a test fails and there was a throttle refusing something, that may well be the reason - and quite a puzzle if all you see is a 429
+    # If a test fails and there was a throttle refusing something, that may well be the reason - and quite a puzzle if all you see is a 429.
+    # The opposite puzzle is a `fill!` for a throttle which nothing uses, where the 429 never comes.
     # 
     # @api private
-    module RefusalNote
+    module FailureNote
       TRAVEL_HINT: untyped
 
       # sord omit - no YARD type given for "adapter", using untyped
       # sord omit - no YARD return type given, using untyped
       # _@param_ `message` — what the test failed with. An assertion of ours may have said it all already.
       def self.for: (untyped adapter, String message) -> untyped
+
+      # sord omit - no YARD type given for "adapter", using untyped
+      # sord omit - no YARD type given for "message", using untyped
+      # sord omit - no YARD return type given, using untyped
+      def self.refusals: (untyped adapter, untyped message) -> untyped
+
+      # sord omit - no YARD type given for "adapter", using untyped
+      # sord omit - no YARD type given for "message", using untyped
+      # sord omit - no YARD return type given, using untyped
+      def self.unused_fills: (untyped adapter, untyped message) -> untyped
 
       # Gets mixed into the failures of Minitest. This has to be a module, as parallel tests marshal the failures.
       module Message

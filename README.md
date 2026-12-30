@@ -340,6 +340,16 @@ Pecorino has refused requests during this test:
   "login:127.0.0.1": accepted 1 token (5 times); refused 1 token (once) - the capacity is 5
 ```
 
+A `fill!` for a throttle which was not used afterwards does not fail the test by itself, but if the test fails it gets mentioned as well:
+
+```
+Expected response to be a <429: too_many_requests>, but was a <200: OK>
+
+`fill!` had no effect on throttle "lgoin:127.0.0.1", as nothing has used it since. Did you mean "login:127.0.0.1"?
+Throttles used during this test:
+  "login:127.0.0.1": accepted 1 token (once)
+```
+
 The assertions do not work for throttles with an explicit `adapter:`, as those will keep using it.
 
 ### Controlling the time

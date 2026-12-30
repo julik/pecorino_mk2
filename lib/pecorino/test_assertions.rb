@@ -11,7 +11,7 @@ module Pecorino::TestAssertions
   autoload :Subject, "pecorino/test_assertions/subject"
   autoload :Usage, "pecorino/test_assertions/usage"
   autoload :Limit, "pecorino/test_assertions/limit"
-  autoload :RefusalNote, "pecorino/test_assertions/refusal_note"
+  autoload :FailureNote, "pecorino/test_assertions/failure_note"
   autoload :BeThrottledAfter, "pecorino/test_assertions/be_throttled_after"
   autoload :Increments, "pecorino/test_assertions/increments"
   autoload :Blocks, "pecorino/test_assertions/blocks"

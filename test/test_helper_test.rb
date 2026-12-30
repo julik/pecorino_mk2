@@ -147,6 +147,30 @@ class TestHelperTest < ActiveSupport::TestCase
       assert_throttled_after(2) { request(1) }
     end
 
+    def test_filled_something_else
+      test_pecorino.fill!(key: "lgoin")
+      test_pecorino.fill!(key: /signup/)
+      Pecorino::Throttle.new(key: "login", capacity: 1, over_time: 60).request
+      assert_equal 429, 200
+    end
+
+    def test_filled_and_unused
+      test_pecorino.fill!
+      flunk "Unrelated"
+    end
+
+    def test_filled_after_use
+      request(1)
+      test_pecorino.fill!(key: "login")
+      flunk "Unrelated"
+    end
+
+    def test_filled_and_explained_already
+      request(1)
+      test_pecorino.fill!(key: "signup")
+      refute_throttled(key: "signup")
+    end
+
     def test_skipped
       request(2)
       skip "Later"
@@ -165,6 +189,25 @@ class TestHelperTest < ActiveSupport::TestCase
     refute_match(/has refused requests/, message.call(:test_explained_already))
   end
 
+  test "mentions a fill! which had no effect if the test fails" do
+    message = ->(name) { RefusedHost.new(name).run.failures.first.message }
+    assert_equal <<~MESSAGE.chomp, message.call(:test_filled_something_else)
+      Expected: 429
+        Actual: 200
+
+      `fill!` had no effect on throttle "lgoin", as nothing has used it since. Did you mean "login"?
+      `fill!` had no effect on a throttle matching /signup/, as nothing has used it since.
+      Throttles used during this test:
+        "login": accepted 1 token (once)
+    MESSAGE
+    assert_match(/no effect on any throttle, as nothing has used it since.\nNo throttles were used during this test.\z/, message.call(:test_filled_and_unused))
+    assert_match(/no effect on throttle "login", as nothing has used it since.\nThrottles/, message.call(:test_filled_after_use))
+    explained = message.call(:test_filled_and_explained_already)
+    assert_match(/`fill!` had no effect on throttle "signup"/, explained)
+    assert_equal 1, explained.scan("Throttles used during this test:").length
+    refute_match(/had no effect/, message.call(:test_refused))
+  end
+
   test "works in a Rails application with Minitest" do
     assert_host_passes(/7 runs, .* 0 failures, 0 errors, 0 skips/, "ruby", "rails_minitest.rb")
   end
@@ -180,6 +223,7 @@ class TestHelperTest < ActiveSupport::TestCase
   test "mentions refused requests with RSpec" do
     output, _status = run_host("rspec", "failing_rspec.rb")
     assert_match(/expected: 200.*Pecorino has refused requests during this test:.*"login": refused 1 token \(once\) - the capacity is 1/m, output)
+    assert_match(/`fill!` had no effect on throttle "signup", as nothing has used it since/, output)
   end
 
   def assert_host_passes(expected_output, executable, filename)

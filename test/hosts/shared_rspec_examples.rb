@@ -98,7 +98,7 @@ RSpec.describe "Pecorino matchers" do
   it "mentions refused requests if an example fails" do
     test_pecorino.fill!
     throttle.request
-    expect(Pecorino::TestAssertions::RefusalNote.for(test_pecorino, "")).to match(/"login": refused 1 token/)
+    expect(Pecorino::TestAssertions::FailureNote.for(test_pecorino, "")).to match(/"login": refused 1 token/)
   end
 
   context "with the real one" do
