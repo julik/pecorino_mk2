@@ -839,6 +839,51 @@ module Pecorino
     def read_cached_blocked_state: () -> untyped
   end
 
+  # Makes the built-in rate limiting of Rails controllers use Pecorino. Pass it as the `store:` of `rate_limit`:
+  # 
+  #     class SessionsController < ApplicationController
+  #       rate_limit to: 10, within: 3.minutes, only: :create, store: Pecorino::RateLimitStore.new
+  #     end
+  # 
+  # This is not a complete `ActiveSupport::Cache::Store` and can't be used for caching - it only does what `rate_limit` needs.
+  # The limit gets enforced using a {Pecorino::Throttle}, with the `to:` as `capacity` and the `within:` as `over_time`.
+  class RateLimitStore
+    # _@param_ `block_for` — the number of seconds to refuse requests for once the limit has been exceeded. Defaults to the `within:` of the `rate_limit`
+    # 
+    # _@param_ `adapter` — a compatible adapter. Defaults to `Pecorino.adapter` at the time of the request, so the store may be created before Pecorino gets configured.
+    def initialize: (?block_for: Numeric?, ?adapter: Pecorino::Adapters::BaseAdapter?) -> void
+
+    # Gets called by `rate_limit` for every request
+    # 
+    # _@param_ `name` — the key of the rate limit, used as the key of the throttle
+    # 
+    # _@param_ `amount` — how many tokens to add
+    # 
+    # _@param_ `expires_in` — the `within:` of the `rate_limit`
+    def increment: (String name, ?Numeric amount, expires_in: Numeric) -> Count
+
+    # Stands in for the number of requests made. `rate_limit` does not tell the store what the limit is, and only
+    # compares the return value of `increment` with it afterwards: `count > to`. A throttle can't do much without
+    # knowing its capacity, so the request to the throttle gets made at the moment of comparison.
+    class Count
+      # sord omit - no YARD type given for "amount", using untyped
+      def initialize: (untyped amount) -> void
+
+      # Tells whether the request goes over the limit. Comparing to the same limit again does not perform
+      # another request.
+      # 
+      # _@param_ `other` — the `to:` of the `rate_limit`
+      def >: (Numeric other) -> bool
+
+      # The leaky bucket does not count requests, so this is the lowest count consistent with the outcome. Rails
+      # includes it in the `rate_limit.action_controller` notification.
+      def to_i: () -> Integer
+
+      # sord omit - no YARD return type given, using untyped
+      def to_s: () -> untyped
+    end
+  end
+
   # 
   # Rails generator used for setting up Pecorino in a Rails application.
   # Run it with +bin/rails g pecorino:install+ in your console.

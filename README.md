@@ -233,6 +233,20 @@ cached_throttle = Pecorino::CachedThrottle.new(Rails.application.config.pecorino
 cached_throttle.request!
 ```
 
+## Using Pecorino for Rails rate limiting
+
+Rails controllers have a built-in `rate_limit`, which counts requests in a cache store. To have it use Pecorino instead, give it a `Pecorino::RateLimitStore`:
+
+```ruby
+class SessionsController < ApplicationController
+  rate_limit to: 10, within: 3.minutes, only: :create, store: Pecorino::RateLimitStore.new
+end
+```
+
+This uses a `Throttle` with `to` for the capacity and `within` for the `over_time`. There is a difference to how Rails does it: with a cache store the counter resets once `within` has passed since the first request. With Pecorino the bucket leaks all the time, and a request over the limit sets a block for the duration of `within`. Use `Pecorino::RateLimitStore.new(block_for: 30.minutes)` for a different block duration.
+
+The store only does what `rate_limit` needs, so do not use it as your `cache_store`.
+
 ## Using unlogged tables for reduced replication load (PostgreSQL)
 
 Throttles and leaky buckets are transient resources. If you are using Postgres replication, it might be prudent to set the Pecorino tables to `UNLOGGED` which will exclude them from replication - and save you bandwidth and storage on your RR. To do so, add the following statements to your migration:
