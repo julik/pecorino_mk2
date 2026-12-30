@@ -1408,6 +1408,11 @@ SQL
     sig { returns(T.nilable(Float)) }
     def level; end
 
+    # _@return_ — whether the bucket is full. A full throttle only becomes blocked with the next request.
+    sig { returns(T::Boolean) }
+    def full?; end
+
+    # _@return_ — always false for a {Pecorino::LeakyBucket}, since only throttles have a block
     sig { returns(T::Boolean) }
     def blocked?; end
 
@@ -1631,6 +1636,9 @@ SQL
       sig { params(number: T.untyped).returns(T::Boolean) }
       def refused_after?(number); end
 
+      sig { returns(T::Boolean) }
+      def overflowed?; end
+
       # sord omit - no YARD type given for "reality", using untyped
       # sord omit - no YARD return type given, using untyped
       sig { params(reality: T.untyped).returns(T.untyped) }
@@ -1644,7 +1652,6 @@ SQL
     # Matchers for what your application did with its throttles. {Pecorino::TestHelper} includes them for RSpec.
     # 
     # The key can be a String (which has to match exactly), a Regexp, a {Pecorino::Throttle} or a {Pecorino::LeakyBucket}.
-    # If you omit it any throttle will do.
     module RSpec
       # sord omit - no YARD return type given, using untyped
       # Checks that the throttle has accepted tokens in the block. It does not matter whether they have leaked out since. Calls which got
@@ -1656,10 +1663,19 @@ SQL
       # ```ruby
       # expect { post "/login" }.to increment_throttle("login:127.0.0.1")
       # expect { wallet.withdraw(20) }.to increment_throttle("wallet").requesting(20).once
-      # expect { get "/" }.not_to increment_throttle
       # ```
-      sig { params(key: T.nilable(T.any(String, Regexp, Pecorino::Throttle, Pecorino::LeakyBucket))).returns(T.untyped) }
-      def increment_throttle(key = nil); end
+      sig { params(key: T.any(String, Regexp, Pecorino::Throttle, Pecorino::LeakyBucket)).returns(T.untyped) }
+      def increment_throttle(key); end
+
+      # sord omit - no YARD return type given, using untyped
+      # Checks that not a single throttle has accepted tokens in the block, only works with `not_to`. With `not_to increment_throttle(key)`
+      # the throttle has to be used somewhere in the test, otherwise a typo in the key would go unnoticed.
+      # 
+      # ```ruby
+      # expect { get "/" }.not_to increment_any_throttles
+      # ```
+      sig { returns(T.untyped) }
+      def increment_any_throttles; end
 
       # sord omit - no YARD return type given, using untyped
       # Checks that the block can be called that many times, and gets refused the next time. The time stands still for the throttles meanwhile,
@@ -1744,7 +1760,7 @@ SQL
       def expected?; end
 
       sig { returns(T::Boolean) }
-      def none?; end
+      def refuted?; end
 
       # sord omit - no YARD return type given, using untyped
       sig { returns(T.untyped) }
@@ -1753,6 +1769,9 @@ SQL
       # sord omit - no YARD return type given, using untyped
       sig { returns(T.untyped) }
       def failure_message_when_negated; end
+
+      sig { returns(T::Boolean) }
+      def none?; end
 
       # sord omit - no YARD return type given, using untyped
       sig { returns(T.untyped) }
@@ -1789,6 +1808,15 @@ SQL
       sig { returns(T::Boolean) }
       def all?; end
 
+      # A misspelled key never matches, and then checking that nothing has happened to the throttle would always succeed. So it has to match
+      # something that was used in the test, inside or outside of the block. A throttle or a handle can't be misspelled.
+      sig { returns(T::Boolean) }
+      def unknown?; end
+
+      # sord omit - no YARD return type given, using untyped
+      sig { returns(T.untyped) }
+      def unknown_message; end
+
       # sord omit - no YARD type given for "keys", using untyped
       # sord omit - no YARD return type given, using untyped
       sig { params(keys: T.untyped).returns(T.untyped) }
@@ -1802,7 +1830,6 @@ SQL
     # Assertions about what your application did with its throttles. {Pecorino::TestHelper} includes them for Minitest.
     # 
     # The `key:` can be a String (which has to match exactly), a Regexp, a {Pecorino::Throttle} or a {Pecorino::LeakyBucket}.
-    # If you omit it any throttle will do.
     module Minitest
       # Asserts that the throttle has accepted tokens. It does not matter whether they have leaked out since. Calls which got refused do not
       # count. {Pecorino::LeakyBucket#fillup} always counts with the amount requested, also if the bucket overflows or was full already.
@@ -1826,13 +1853,13 @@ SQL
       # ```
       sig do
         params(
-          key: T.nilable(T.any(String, Regexp, Pecorino::Throttle, Pecorino::LeakyBucket)),
+          key: T.any(String, Regexp, Pecorino::Throttle, Pecorino::LeakyBucket),
           requested: T.nilable(Numeric),
           times: T.nilable(Integer),
           block: T.untyped
         ).returns(Object)
       end
-      def assert_throttle_incremented(key: nil, requested: nil, times: nil, &block); end
+      def assert_throttle_incremented(key:, requested: nil, times: nil, &block); end
 
       # Asserts that the block can be called that many times, and gets refused the next time. The time stands still for the throttles meanwhile,
       # so it does not matter how long the calls take. If the refused call raises, the error gets rescued.
@@ -1848,17 +1875,28 @@ SQL
       sig { params(n_times: Integer, key: T.nilable(T.any(String, Regexp, Pecorino::Throttle, Pecorino::TestThrottles)), block: T.untyped).void }
       def assert_throttled_after(n_times, key: nil, &block); end
 
-      # The opposite of {#assert_throttle_incremented}
+      # Asserts that the throttle has not accepted tokens. It has to be used somewhere in the test though, checking it with `able_to_accept?`
+      # is enough - otherwise a typo in the key would go unnoticed. If it does not get used at all see {#refute_any_throttles_incremented}
       # 
       # _@param_ `key` — the throttle
       # 
       # _@return_ — the return value of the block
       # 
       # ```ruby
-      # refute_throttle_incremented { get "/" }
+      # refute_throttle_incremented(key: "login:127.0.0.1") { post "/login", params: {password: "correct"} }
       # ```
-      sig { params(key: T.nilable(T.any(String, Regexp, Pecorino::Throttle, Pecorino::LeakyBucket)), block: T.untyped).returns(Object) }
-      def refute_throttle_incremented(key: nil, &block); end
+      sig { params(key: T.any(String, Regexp, Pecorino::Throttle, Pecorino::LeakyBucket, Pecorino::TestThrottles), block: T.untyped).returns(Object) }
+      def refute_throttle_incremented(key:, &block); end
+
+      # Asserts that not a single throttle has accepted tokens
+      # 
+      # _@return_ — the return value of the block
+      # 
+      # ```ruby
+      # refute_any_throttles_incremented { get "/" }
+      # ```
+      sig { params(block: T.untyped).returns(Object) }
+      def refute_any_throttles_incremented(&block); end
 
       # sord duck - #to_f looks like a duck type, replacing with untyped
       # Asserts that the throttle is blocked at the moment
@@ -1870,14 +1908,15 @@ SQL
       # ```ruby
       # assert_throttled(key: "login:127.0.0.1", block_for: 1.hour)
       # ```
-      sig { params(key: T.nilable(T.any(String, Regexp, Pecorino::Throttle)), block_for: T.nilable(T.untyped)).void }
-      def assert_throttled(key: nil, block_for: nil); end
+      sig { params(key: T.any(String, Regexp, Pecorino::Throttle), block_for: T.nilable(T.untyped)).void }
+      def assert_throttled(key:, block_for: nil); end
 
-      # Asserts that the throttle is not blocked at the moment. It may still be full and refuse the next request.
+      # Asserts that the throttle is not blocked at the moment. It may still be full and refuse the next request. It has to be used somewhere
+      # in the test, same as with {#refute_throttle_incremented}
       # 
       # _@param_ `key` — the throttle
-      sig { params(key: T.nilable(T.any(String, Regexp, Pecorino::Throttle))).void }
-      def refute_throttled(key: nil); end
+      sig { params(key: T.any(String, Regexp, Pecorino::Throttle)).void }
+      def refute_throttled(key:); end
     end
 
     # @api private
@@ -1906,7 +1945,7 @@ SQL
       def expected?; end
 
       sig { returns(T::Boolean) }
-      def none?; end
+      def refuted?; end
 
       # sord omit - no YARD return type given, using untyped
       sig { returns(T.untyped) }
@@ -1915,6 +1954,9 @@ SQL
       # sord omit - no YARD return type given, using untyped
       sig { returns(T.untyped) }
       def failure_message_when_negated; end
+
+      sig { returns(T::Boolean) }
+      def none?; end
 
       # sord omit - no YARD return type given, using untyped
       sig { returns(T.untyped) }

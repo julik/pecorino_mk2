@@ -32,7 +32,7 @@ class LoginTest < ActionDispatch::IntegrationTest
   test "only invalid logins count" do
     assert_throttle_incremented(key: "login:127.0.0.1") { post "/login", params: {password: "wrong"} }
     assert_response :unauthorized
-    refute_throttle_incremented { post "/login", params: {password: "correct"} }
+    refute_throttle_incremented(key: "login:127.0.0.1") { post "/login", params: {password: "correct"} }
     assert_response :ok
   end
 

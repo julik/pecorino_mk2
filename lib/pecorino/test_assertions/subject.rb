@@ -39,6 +39,23 @@ class Pecorino::TestAssertions::Subject
     parts.any? && parts.all? { |part| yield(part) }
   end
 
+  # A misspelled key never matches, and then checking that nothing has happened to the throttle would always succeed. So it has to match
+  # something that was used in the test, inside or outside of the block. A throttle or a handle can't be misspelled.
+  def unknown?
+    return false unless @key.is_a?(String) || @key.is_a?(Symbol) || @key.is_a?(Regexp)
+    @adapter.events.none? { |event| match?(event.key) }
+  end
+
+  def unknown_message
+    events = @adapter.events
+    usage = Pecorino::TestAssertions::Usage.new(@adapter, events).lines
+    [
+      "There was no #{name.delete_prefix("a ")} during this test, so there is nothing to check. Is there a typo in the key?",
+      suggestion(events.map(&:key).uniq),
+      *(usage.any? ? ["Throttles used during this test:", *usage] : ["No throttles were used during this test."])
+    ].compact.join("\n")
+  end
+
   def suggestion(keys)
     return if @key.nil? || @key.is_a?(Regexp) || @key.is_a?(Pecorino::TestThrottles) || keys.any? { |key| match?(key) }
     similar = keys.find { |key| exact_key != "" && (key.include?(exact_key) || exact_key.include?(key)) }

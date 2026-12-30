@@ -125,9 +125,11 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
   def add_tokens(key:, capacity:, leak_rate:, n_tokens:)
     @mutex.synchronize do
       t = now
-      level = (level_after_leak(key, capacity, leak_rate, t) + n_tokens).clamp(0.0, capacity.to_f)
+      requested_level = level_after_leak(key, capacity, leak_rate, t) + n_tokens
+      level = requested_level.clamp(0.0, capacity.to_f)
       store_level(key, level, leak_rate, t)
       record(n_tokens.positive? ? :accepted : :checked, key, n_tokens)
+      record(:overflowed, key) if tidy(requested_level) > tidy(capacity)
       level_and_full(level, capacity)
     end
   end

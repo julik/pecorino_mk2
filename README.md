@@ -232,7 +232,7 @@ You can test it like this:
 class LoginTest < ActionDispatch::IntegrationTest
   test "only counts invalid logins" do
     assert_throttle_incremented(key: "login:127.0.0.1") { post "/login", params: {password: "wrong"} }
-    refute_throttle_incremented { post "/login", params: {password: "correct"} }
+    refute_throttle_incremented(key: "login:127.0.0.1") { post "/login", params: {password: "correct"} }
   end
 
   test "refuses further attempts for a while" do
@@ -275,7 +275,7 @@ log_in_as "bob"
 assert_response :ok
 ```
 
-This is always a collection, so if there should be just one use `sole`. It is `Enumerable` and has `&`, `-`, `|`, `keys` and `fill!`. The throttles in it have a `key`, `capacity`, `level`, `blocked?` and `fill!`, and they show what the throttle is like now:
+This is always a collection, so if there should be just one use `sole`. It is `Enumerable` and has `&`, `-`, `|`, `keys` and `fill!`. The throttles in it have a `key`, `capacity`, `level`, `full?`, `blocked?` and `fill!`, and they show what the throttle is like now:
 
 ```ruby
 freeze_time
@@ -285,13 +285,23 @@ assert_equal 0, test_pecorino.throttles_touched(key: /\Abudget:/).sole.level
 
 Throttles which only got checked using `able_to_accept?` are included. A request which got refused by the first throttle never gets to the second one, so use a request that succeeds.
 
+### Leaky buckets
+
+All of this works for a `LeakyBucket` without a `Throttle` as well - you fill them, find them and check their increments the same way, and `assert_throttled_after` works with `fillup_conditionally`. There is no block though, so `assert_throttled` does not apply. Look at `level` or `full?` instead:
+
+```ruby
+bucket = test_pecorino.throttles_touched { upload(file) }.sole
+assert_predicate bucket, :full?
+```
+
 ### Assertions
 
 * `assert_throttled_after(5) { post "/login" }` checks that the block can be called 5 times, and gets refused the 6th time. The time stands still for the throttles during this, so it does not matter how slow your test is. If the refused call raises, the error gets rescued.
 * `assert_throttle_incremented(key:)` and `refute_throttle_incremented(key:)` check whether the throttle has accepted tokens in the block, or since the start of the test if there is no block. Requests which got refused do not count, tokens which have leaked out since do. A negative amount is not an increment, and does not undo one.
+* `refute_any_throttles_incremented` checks that there was no increment whatsoever.
 * `assert_throttled(key:, block_for:)` and `refute_throttled(key:)` check whether there is a block in effect right now. `block_for:` is how much longer it has to last, within a second. Note that `able_to_accept?` does not set a block, `request` and `request!` do.
 
-The `key:` can be a String, a Regexp, the throttle itself or a collection from `throttles_touched` - where all of the throttles have to match. Without it any throttle will do. If your calls cost more than one token use `requested:`, and to check the exact number of calls there is `times:`
+The `key:` can be a String, a Regexp, the throttle itself or a collection from `throttles_touched` - where all of the throttles have to match. If you use a String or a Regexp it has to match a throttle which was used at some point in the test, inside or outside of the block. Otherwise a typo in the key would make every `refute_` succeed. To check that something does not use a throttle at all, look at `throttles_touched`. If your calls cost more than one token use `requested:`, and to check the exact number of calls there is `times:`
 
 ```ruby
 assert_throttle_incremented(key: "wallet", requested: 20) { wallet.withdraw(20) }
@@ -305,7 +315,7 @@ With RSpec you get matchers instead:
 ```ruby
 expect { post "/login" }.to increment_throttle("login:127.0.0.1")
 expect { wallet.withdraw(20) }.to increment_throttle("wallet").requesting(20).once
-expect { get "/" }.not_to increment_throttle
+expect { get "/" }.not_to increment_any_throttles
 expect("login:127.0.0.1").to be_throttled.for(1.hour)
 expect { post "/login" }.to be_throttled_after(5)
 ```

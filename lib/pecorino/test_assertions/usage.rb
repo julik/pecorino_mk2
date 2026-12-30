@@ -37,7 +37,11 @@ class Pecorino::TestAssertions::Usage
     by_type.delete(:checked)
     return block_set ? "blocked using Pecorino::Block" : "only checked" if by_type.empty?
     by_type.map do |type, matching|
-      (type == :blocked) ? "found blocked #{self.class.format_times(matching.length)}" : "#{type} #{self.class.format_calls(matching)}"
+      case type
+      when :blocked then "found blocked #{self.class.format_times(matching.length)}"
+      when :overflowed then "overflowed #{self.class.format_times(matching.length)}"
+      else "#{type} #{self.class.format_calls(matching)}"
+      end
     end.join("; ")
   end
 

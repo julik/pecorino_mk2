@@ -17,7 +17,7 @@ class Pecorino::TestAssertions::BeThrottled
 
   def does_not_match?(key)
     raise ArgumentError, "`not_to be_throttled` can't be used with for()" if @block_for
-    blocks(key).none?
+    blocks(key).refuted?
   end
 
   def description

@@ -23,12 +23,13 @@ class Pecorino::TestAssertions::IncrementThrottle
   end
 
   def matches?(block)
+    raise ArgumentError, "`increment_any_throttles` only works with `not_to`. Use `increment_throttle` with a key instead" if @key.nil?
     run(block).expected?
   end
 
   def does_not_match?(block)
     raise ArgumentError, "`not_to increment_throttle` can't be used with requesting() or times()" if @options.any?
-    run(block).none?
+    run(block).refuted?
   end
 
   def supports_block_expectations?

@@ -27,6 +27,7 @@ class Pecorino::TestThrottles
   # @param leaving[Numeric] how many tokens should still fit into each
   # @return [void]
   def fill!(leaving: 0)
+    raise ArgumentError, "There are no throttles to fill in this collection" if empty?
     each { |throttle| throttle.fill!(leaving: leaving) }
     nil
   end

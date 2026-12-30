@@ -45,6 +45,7 @@ class TestThrottlesTest < ActiveSupport::TestCase
     assert_equal janes | bobs, bobs | janes
     refute_equal janes, bobs
 
+    assert_raises(ArgumentError) { (janes - janes).fill! }
     (janes - bobs).fill!
     assert_raises(Pecorino::Throttle::Throttled) { log_in "jane" }
     log_in "bob"
@@ -110,6 +111,39 @@ class TestThrottlesTest < ActiveSupport::TestCase
     4.times { refute refused?("a", over_time: 86400) }
   end
 
+  test "works for leaky buckets without a throttle" do
+    test_pecorino.freeze_time!
+    bucket = Pecorino::LeakyBucket.new(key: "uploads", capacity: 4, leak_rate: 1)
+    assert_throttle_incremented(key: "uploads", requested: 3) { bucket.fillup(3) }
+    assert_throttle_incremented(key: "uploads", requested: 1) { bucket.fillup_conditionally(1) }
+    assert_equal ["uploads"], test_pecorino.throttles_touched { bucket.able_to_accept?(1) }.keys
+
+    handle = test_pecorino.throttles_touched.sole
+    assert_predicate handle, :full?
+    refute_predicate handle, :blocked?
+    refute_throttled(key: "uploads")
+    refute_throttle_incremented(key: "uploads") { bucket.fillup_conditionally(1) }
+
+    test_pecorino.travel!(1)
+    refute_predicate handle, :full?
+    assert_equal 3, handle.level
+    test_pecorino.travel!(3)
+    assert_throttled_after(4, key: "uploads") { bucket.fillup_conditionally(1) }
+
+    test_pecorino.fill!(key: "uploads", leaving: 1)
+    assert_predicate bucket.fillup_conditionally(1), :accepted?
+    refute_predicate bucket.fillup_conditionally(1), :accepted?
+    assert_predicate bucket.state, :full?
+  end
+
+  test "explains that a plain fillup does not refuse anything" do
+    bucket = Pecorino::LeakyBucket.new(key: "uploads", capacity: 2, leak_rate: 0.001)
+    message = assert_raises(Minitest::Assertion) { assert_throttled_after(2) { bucket.fillup(1) } }.message
+    assert_match(/`LeakyBucket#fillup` never refuses, check for `full\?`.*"uploads": accepted 1 token \(3 times\); overflowed once/m, message)
+    message = assert_raises(Minitest::Assertion) { assert_throttled(key: bucket) }.message
+    assert_match(/A `LeakyBucket` never does, check for `full\?`/, message)
+  end
+
   test "clear! forgets the fills" do
     test_pecorino.fill!
     test_pecorino.clear!
@@ -125,7 +159,7 @@ class TestThrottlesTest < ActiveSupport::TestCase
     assert_match(/to accept the call 5 times and to refuse the next one, but call 5 already was./, too_low)
     too_high = assert_raises(Minitest::Assertion) { assert_throttled_after(2) { throttle("d").request } }.message
     assert_match(/but call 3 was let through as well.\n.*"d": accepted 1 token \(3 times\)/m, too_high)
-    other = assert_raises(Minitest::Assertion) { assert_throttled_after(4, key: "e") { throttle("f").request } }.message
+    other = assert_raises(Minitest::Assertion) { assert_throttled_after(4, key: throttle("e")) { throttle("f").request } }.message
     assert_match(/throttle "e" .* but call 5 was let through/, other)
   end
 

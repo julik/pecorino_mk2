@@ -25,11 +25,12 @@ class Pecorino::TestAssertions::Increments
     end
   end
 
-  def none?
-    accepted.empty?
+  def refuted?
+    none? && !@subject.unknown?
   end
 
   def failure_message
+    return @subject.unknown_message if @subject.unknown?
     expectation = "Expected #{@subject.name} to be incremented"
     expectation += " #{format_times(@times)}" if @times
     expectation += " by #{(@times.nil? || @times == 1) ? "a call" : "calls"} requesting #{format_tokens(@requested)}" if @requested
@@ -38,10 +39,15 @@ class Pecorino::TestAssertions::Increments
   end
 
   def failure_message_when_negated
+    return @subject.unknown_message if @subject.unknown?
     ["Expected #{@subject.name} not to be incremented #{@period}, but the accepted calls requested #{format_calls(accepted)}.", *usage].join("\n")
   end
 
   private
+
+  def none?
+    accepted.empty?
+  end
 
   def events
     @events ||= @adapter.events

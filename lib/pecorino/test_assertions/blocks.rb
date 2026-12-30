@@ -19,11 +19,12 @@ class Pecorino::TestAssertions::Blocks
     end
   end
 
-  def none?
-    own.empty?
+  def refuted?
+    none? && !@subject.unknown?
   end
 
   def failure_message
+    return @subject.unknown_message if @subject.unknown?
     expectation = "Expected #{@subject.name} to be throttled#{" for #{format_seconds(@block_for)}" if @block_for}"
     reality = if none?
       "it is not blocked"
@@ -32,15 +33,20 @@ class Pecorino::TestAssertions::Blocks
     else
       "some of them are not"
     end
-    hint = "It was used, but only becomes blocked once `request` finds no room for the tokens. `able_to_accept?` does not block." if none? && @used_keys.any? { |key| @subject.match?(key) }
+    hint = "It was used, but only becomes blocked once `request` finds no room for the tokens. `able_to_accept?` does not block. A `LeakyBucket` never does, check for `full?` in `test_pecorino.throttles_touched` instead." if none? && @used_keys.any? { |key| @subject.match?(key) }
     ["#{expectation}, but #{reality}.", hint, @subject.suggestion(@remaining.keys), *blocks_in_effect].compact.join("\n")
   end
 
   def failure_message_when_negated
+    return @subject.unknown_message if @subject.unknown?
     ["Expected #{@subject.name} not to be throttled, but it is.", *blocks_in_effect].join("\n")
   end
 
   private
+
+  def none?
+    own.empty?
+  end
 
   def own
     @remaining.select { |key, _remaining| @subject.match?(key) }

@@ -39,11 +39,19 @@ class Pecorino::TestAssertions::Limit
     @adapter.events(after: number).any? { |event| [:refused, :blocked].include?(event.type) && @subject.match?(event.key) }
   end
 
+  def overflowed?
+    @adapter.events.any? { |event| event.type == :overflowed && @subject.match?(event.key) }
+  end
+
   def fail_with(reality)
+    @failure_message = @subject.unknown_message if @subject.unknown?
+    return false if @failure_message
+
     times = Pecorino::TestAssertions::Usage.format_times(@n_times)
     usage = Pecorino::TestAssertions::Usage.new(@adapter, @adapter.events).lines
     usage = usage.any? ? ["Throttles used during this test:", *usage] : ["No throttles were used during this test."]
-    @failure_message = ["Expected #{@subject.name} to accept the call #{times} and to refuse the next one, #{reality}", *usage].join("\n")
+    hint = "`LeakyBucket#fillup` never refuses, check for `full?` in `test_pecorino.throttles_touched` instead." if overflowed?
+    @failure_message = ["Expected #{@subject.name} to accept the call #{times} and to refuse the next one, #{reality}", *hint, *usage].join("\n")
     false
   end
 end

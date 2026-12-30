@@ -14,6 +14,7 @@
 - Add `Pecorino::TestHelper` for Minitest and RSpec. With Rails it is active by default, so the tests of your application now use throttles in memory which follow Rails time helpers and Timecop, but not leap seconds and corrections of the system clock. Call `use_real_pecorino!` in the test class to opt out.
 - Add `assert_throttle_incremented`, `assert_throttled`, their `refute_` counterparts and `assert_throttled_after` for Minitest, and matching matchers for RSpec
 - Add `test_pecorino.fill!` to have throttles refuse the next request, and `test_pecorino.throttles_touched` to find out which throttles something uses
+- Fail the assertions if their `key:` does not match any throttle used in the test, as there is likely a typo in it
 - Mention the requests refused by Pecorino if a test fails
 - `Throttle` and `LeakyBucket` without an explicit `adapter:` look up `Pecorino.adapter` when they get called and not when they get created, so they can be stored in constants
 - Fix the blocks which `CachedThrottle` writes to the cache never expiring from it

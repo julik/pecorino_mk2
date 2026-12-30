@@ -56,15 +56,18 @@ RSpec.describe "Pecorino matchers" do
 
   it "increment_throttle" do
     expect { throttle.request(2) }.to increment_throttle("login").requesting(2).once
-    expect { throttle.request }.not_to increment_throttle
+    expect { throttle.request }.not_to increment_throttle("login")
+    expect { throttle.request }.not_to increment_any_throttles
+    expect { expect {}.not_to increment_throttle("signup") }.to raise_error(RSpec::Expectations::ExpectationNotMetError, /Is there a typo/)
+    expect { expect {}.to increment_any_throttles }.to raise_error(ArgumentError)
     expect { expect { throttle.request }.to increment_throttle("login").requesting(1) }
       .to raise_error(RSpec::Expectations::ExpectationNotMetError, /to be incremented by a call requesting 1 token in the block, but it was not.\nIt was found to be blocked once/)
-    expect { expect { throttle.request }.not_to increment_throttle.requesting(1) }.to raise_error(ArgumentError)
+    expect { expect { throttle.request }.not_to increment_throttle("login").requesting(1) }.to raise_error(ArgumentError)
   end
 
   it "be_throttled" do
     expect(throttle).not_to be_throttled
-    expect { expect("login").to be_throttled }.to raise_error(RSpec::Expectations::ExpectationNotMetError, /it is not blocked/)
+    expect { expect("login").to be_throttled }.to raise_error(RSpec::Expectations::ExpectationNotMetError, /no throttle "login" during/)
     test_pecorino.fill!(key: throttle)
     throttle.request
     expect("login").to be_throttled.for(3600)
@@ -95,7 +98,7 @@ RSpec.describe "Pecorino matchers" do
     use_real_pecorino!
 
     it "explains itself" do
-      expect { expect {}.not_to increment_throttle }.to raise_error(/use_test_pecorino!/)
+      expect { expect {}.not_to increment_any_throttles }.to raise_error(/use_test_pecorino!/)
       expect { expect("a").not_to be_throttled }.to raise_error(/use_test_pecorino!/)
     end
   end

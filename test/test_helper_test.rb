@@ -58,7 +58,7 @@ class TestHelperTest < ActiveSupport::TestCase
       200.times do |n|
         throttle = Pecorino::Throttle.new(key: "shared", capacity: 1, over_time: 3600)
         assert_same test_pecorino, Thread.new { Fiber.new { Pecorino.adapter }.resume }.value
-        assert_throttle_incremented(times: 1) { throttle.request! }
+        assert_throttle_incremented(key: throttle, times: 1) { throttle.request! }
         Thread.pass
         assert_predicate throttle.request, :blocked?
         test_pecorino.clear!

@@ -22,7 +22,12 @@ class Pecorino::TestThrottle
     @adapter.level_of(key)
   end
 
-  # @return [Boolean]
+  # @return [Boolean] whether the bucket is full. A full throttle only becomes blocked with the next request.
+  def full?
+    !!(level && level >= capacity)
+  end
+
+  # @return [Boolean] always false for a {Pecorino::LeakyBucket}, since only throttles have a block
   def blocked?
     @adapter.remaining_blocks.key?(key)
   end

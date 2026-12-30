@@ -27,22 +27,45 @@ class TestAssertionsTest < ActiveSupport::TestCase
       throttle.request(2)
       :result
     }
-    assert_equal :result, refute_throttle_incremented { :result }
+    assert_equal :result, refute_any_throttles_incremented { :result }
     assert_throttle_incremented(key: "login:127.0.0.1", times: 2)
+    throttle("signup").able_to_accept?
     refute_throttle_incremented(key: "signup")
   end
 
-  test "accepts a String, a Regexp, a throttle, a bucket or nothing as the key" do
+  test "fails if a String or a Regexp does not match any throttle used in the test" do
     throttle.request
-    ["login:127.0.0.1", /\Alogin/, throttle, bucket("login:127.0.0.1"), nil].each do |key|
+    no_match = /There was no throttle.* during this test, so there is nothing to check. Is there a typo in the key\?/
+    ["login:127.0.0.2", :login, /lgoin/].each do |key|
+      assert_fails(no_match, /  "login:127.0.0.1": accepted 1 token/) { refute_throttle_incremented(key: key) }
+      assert_fails(no_match) { refute_throttle_incremented(key: key) { throttle.request } }
+      assert_fails(no_match) { refute_throttled(key: key) }
+      assert_fails(no_match) { assert_throttle_incremented(key: key) }
+      assert_fails(no_match) { assert_throttled(key: key) }
+      assert_fails(no_match) { assert_throttled_after(1, key: key) { throttle.request } }
+    end
+    assert_fails(/Did you mean "login:127.0.0.1"/) { refute_throttle_incremented(key: "login:127.0.0.2") }
+    assert_fails(/There was no throttle matching \/lgoin\/ during/) { refute_throttled(key: /lgoin/) }
+
+    refute_throttle_incremented(key: /login/) {} # Has been used, just not in the block
+    refute_throttle_incremented(key: throttle("signup")) # A throttle can't have a typo
+    refute_throttled(key: throttle("signup"))
+  end
+
+  test "accepts a String, a Regexp, a throttle or a bucket as the key" do
+    throttle.request
+    ["login:127.0.0.1", /\Alogin/, throttle, bucket("login:127.0.0.1")].each do |key|
       assert_throttle_incremented(key: key)
       assert_fails(/not to be incremented/) { refute_throttle_incremented(key: key) }
     end
-    ["login", /signup/, throttle("signup"), bucket].each do |key|
+    [throttle("signup"), bucket].each do |key|
       refute_throttle_incremented(key: key)
       assert_fails(/but it was not/) { assert_throttle_incremented(key: key) }
     end
-    assert_raises(ArgumentError) { assert_throttle_incremented(key: 1) }
+    [1, nil].each do |key|
+      assert_raises(ArgumentError) { assert_throttle_incremented(key: key) }
+      assert_raises(ArgumentError) { refute_throttled(key: key) }
+    end
   end
 
   test "treats Symbol and String keys the same" do
@@ -66,8 +89,8 @@ class TestAssertionsTest < ActiveSupport::TestCase
 
   test "compares fractional amounts with a tolerance" do
     bucket.fillup(0.1 + 0.2)
-    assert_throttle_incremented(requested: 0.3)
-    assert_fails(/requesting 0.31 tokens during this test, but the accepted calls requested 0.3 tokens \(once\)/) { assert_throttle_incremented(requested: 0.31) }
+    assert_throttle_incremented(key: //, requested: 0.3)
+    assert_fails(/requesting 0.31 tokens during this test, but the accepted calls requested 0.3 tokens \(once\)/) { assert_throttle_incremented(key: //, requested: 0.31) }
   end
 
   test "the requested amount is per call and not a total" do
@@ -99,12 +122,12 @@ class TestAssertionsTest < ActiveSupport::TestCase
   test "fillups by 0 are not increments" do
     bucket.fillup(0)
     bucket.fillup_conditionally(0)
-    refute_throttle_incremented
+    refute_any_throttles_incremented
   end
 
   test "refused and blocked requests are not increments, and the message says so" do
-    assert_throttle_incremented(requested: 3) { throttle.request(3) }
-    refute_throttle_incremented { 2.times { throttle.request } }
+    assert_throttle_incremented(key: //, requested: 3) { throttle.request(3) }
+    refute_any_throttles_incremented { 2.times { throttle.request } }
 
     message = assert_fails do
       assert_throttle_incremented(key: "login:127.0.0.1", requested: 1) { throttle.request }
@@ -123,7 +146,7 @@ class TestAssertionsTest < ActiveSupport::TestCase
       assert_throttle_incremented(key: "login:127.0.0", requested: 1, times: 2)
     end
     assert_equal <<~MESSAGE.chomp, message
-      Expected throttle "login:127.0.0" to be incremented 2 times by calls requesting 1 token during this test, but it was not.
+      There was no throttle "login:127.0.0" during this test, so there is nothing to check. Is there a typo in the key?
       Did you mean "login:127.0.0.1"?
       Throttles used during this test:
         "login:127.0.0.1": accepted 3 tokens (once); refused 1 token (once); found blocked 2 times - the capacity is 3
@@ -133,48 +156,50 @@ class TestAssertionsTest < ActiveSupport::TestCase
   end
 
   test "says if nothing was used at all" do
-    assert_fails(/No throttles were used in the block/) { assert_throttle_incremented {} }
-    assert_fails(/No throttles are blocked/) { assert_throttled(key: "a") }
+    assert_fails(/No throttles were used during this test/) { assert_throttle_incremented(key: "a") }
+    throttle.request
+    assert_fails(/but it was not.\nNo throttles were used in the block/) { assert_throttle_incremented(key: throttle) {} }
+    assert_fails(/No throttles are blocked/) { assert_throttled(key: throttle) }
   end
 
   test "a negative amount is not an increment and does not undo one" do
     bucket.fillup(1)
-    refute_throttle_incremented { bucket.fillup(-1) }
-    assert_throttle_incremented(requested: 1, times: 1)
+    refute_any_throttles_incremented { bucket.fillup(-1) }
+    assert_throttle_incremented(key: //, requested: 1, times: 1)
   end
 
   test "assert_throttled" do
-    refute_throttled
+    refute_throttled(key: throttle)
     throttle.request(3)
     message = assert_fails { assert_throttled(key: throttle) }
     assert_match(/only becomes blocked once `request` finds no room/, message)
     throttle.request
-    assert_throttled
+    assert_throttled(key: //)
     assert_throttled(key: throttle, block_for: 1.hour)
     assert_throttled(key: /login/)
-    refute_throttled(key: "signup")
+    refute_throttled(key: throttle("signup"))
     assert_fails(/for 60 seconds, but it is blocked for 3\d+(\.\d)? seconds/) { assert_throttled(key: throttle, block_for: 60) }
     assert_fails(/Did you mean "login:127.0.0.1"/) { assert_throttled(key: "login:127.0.0.2") }
-    message = assert_fails { refute_throttled }
-    assert_match(/Expected any throttle not to be throttled, but it is.\nBlocked throttles:\n  "login:127.0.0.1": for 3/, message)
+    message = assert_fails { refute_throttled(key: //) }
+    assert_match(/Expected a throttle matching \/\/ not to be throttled, but it is.\nBlocked throttles:\n  "login:127.0.0.1": for 3/, message)
 
-    travel(2.hours) { refute_throttled }
+    travel(2.hours) { refute_throttled(key: //) }
     test_pecorino.travel!(30.minutes)
-    assert_throttled(block_for: 30.minutes)
+    assert_throttled(key: //, block_for: 30.minutes)
   end
 
   test "a throttle which was blocked directly is mentioned as such" do
     Pecorino::Block.set!(key: "a", block_for: 60)
     assert_throttled(key: "a")
-    assert_fails(/  "a": blocked using Pecorino::Block$/) { assert_throttle_incremented }
+    assert_fails(/  "a": blocked using Pecorino::Block$/) { assert_throttle_incremented(key: //) }
   end
 
   test "a filled throttle refuses the next request and becomes blocked" do
     test_pecorino.fill!(key: "signup")
-    refute_throttled(key: "signup")
     refute throttle("signup").able_to_accept?
+    refute_throttled(key: "signup")
     assert_predicate bucket("signup").state, :full?
-    refute_throttle_incremented
+    refute_any_throttles_incremented
     assert_predicate throttle("signup").request, :blocked?
     assert_throttled(key: "signup", block_for: 3600)
   end
@@ -195,8 +220,8 @@ class TestAssertionsTest < ActiveSupport::TestCase
   test "clear! forgets the increments, also inside of a block" do
     throttle.request
     test_pecorino.clear!
-    refute_throttle_incremented
-    assert_throttle_incremented(requested: 1) do
+    refute_any_throttles_incremented
+    assert_throttle_incremented(key: //, requested: 1) do
       throttle.request
       test_pecorino.clear!
       throttle.request
@@ -204,19 +229,19 @@ class TestAssertionsTest < ActiveSupport::TestCase
   end
 
   test "sees what other threads do" do
-    assert_throttle_incremented(requested: 1, times: 40) do
+    assert_throttle_incremented(key: //, requested: 1, times: 40) do
       4.times.map { Thread.new { 10.times { throttle(capacity: 50).request } } }.each(&:join)
     end
   end
 
   test "passes exceptions through" do
-    assert_raises(KeyError) { assert_throttle_incremented { raise KeyError } }
+    assert_raises(KeyError) { assert_throttle_incremented(key: //) { raise KeyError } }
   end
 
   test "counts as an assertion" do
     count_before = assertions
-    refute_throttle_incremented
-    refute_throttled
+    refute_any_throttles_incremented
+    refute_throttled(key: throttle)
     assert_equal count_before + 2, assertions
   end
 
@@ -245,8 +270,8 @@ class TestAssertionsTest < ActiveSupport::TestCase
 
     use_real_pecorino!
     def self.runnable_methods = []
-    def test_increment = refute_throttle_incremented
-    def test_throttled = refute_throttled
+    def test_increment = refute_any_throttles_incremented
+    def test_throttled = refute_throttled(key: "a")
   end
 
   test "explains itself when used with the real adapter" do
