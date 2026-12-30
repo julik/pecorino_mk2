@@ -1,0 +1,47 @@
+# frozen_string_literal: true
+
+# @api private
+class Pecorino::TestAssertions::Blocks
+  TOLERANCE = 1 # Rails cuts off the fraction of the second when travelling
+
+  def initialize(adapter, key: nil, block_for: nil)
+    @subject = Pecorino::TestAssertions::Subject.new(adapter, key)
+    @block_for = block_for&.to_f
+    @remaining = adapter.remaining_blocks
+    @used_keys = adapter.events.map(&:key).uniq
+  end
+
+  def expected?
+    own.any? { |_key, remaining| @block_for.nil? || @block_for.between?(remaining.begin - TOLERANCE, remaining.end + TOLERANCE) }
+  end
+
+  def none?
+    own.empty?
+  end
+
+  def failure_message
+    expectation = "Expected #{@subject.name} to be throttled#{" for #{format_seconds(@block_for)}" if @block_for}"
+    reality = none? ? "it is not blocked" : "it is blocked for #{own.values.map { |remaining| format_seconds(remaining.begin) }.join(", ")}"
+    hint = "It was used, but only becomes blocked once `request` finds no room for the tokens. `able_to_accept?` does not block." if none? && @used_keys.any? { |key| @subject.match?(key) }
+    ["#{expectation}, but #{reality}.", hint, @subject.suggestion(@remaining.keys), *blocks_in_effect].compact.join("\n")
+  end
+
+  def failure_message_when_negated
+    ["Expected #{@subject.name} not to be throttled, but it is.", *blocks_in_effect].join("\n")
+  end
+
+  private
+
+  def own
+    @remaining.select { |key, _remaining| @subject.match?(key) }
+  end
+
+  def blocks_in_effect
+    return ["No throttles are blocked."] if @remaining.empty?
+    ["Blocked throttles:"] + @remaining.map { |key, remaining| "  #{key.inspect}: for #{format_seconds(remaining.begin)}" }
+  end
+
+  def format_seconds(seconds)
+    "#{seconds.round(1).to_s.delete_suffix(".0")} seconds"
+  end
+end

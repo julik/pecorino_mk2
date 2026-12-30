@@ -30,6 +30,11 @@ class TestHelperTest < ActiveSupport::TestCase
     Pecorino.replace_adapter(before)
   end
 
+  test "does not define constants which would hide those of the application" do
+    constants = PlainMinitestHost.included_modules.select { |mod| mod.name.start_with?("Pecorino") }.flat_map(&:constants)
+    assert_equal [:ClassMethods, :MinitestHooks], constants.uniq.sort
+  end
+
   test "does not resolve the default adapter, as there may be no database" do
     before = Pecorino.replace_adapter(nil)
     assert_predicate PlainMinitestHost.new(:test_passing).run, :passed?
@@ -43,11 +48,11 @@ class TestHelperTest < ActiveSupport::TestCase
   end
 
   test "works in a Rails application with RSpec" do
-    assert_host_passes(/13 examples, 0 failures/, "rspec", "rails_rspec.rb")
+    assert_host_passes(/12 examples, 0 failures/, "rspec", "rails_rspec.rb")
   end
 
   test "works with RSpec and without Rails" do
-    assert_host_passes(/11 examples, 0 failures/, "rspec", "plain_rspec.rb")
+    assert_host_passes(/10 examples, 0 failures/, "rspec", "plain_rspec.rb")
   end
 
   def assert_host_passes(expected_output, executable, filename)

@@ -261,7 +261,7 @@ assert_throttle_incremented(key: "wallet", requested: 20, times: 2) { 2.times { 
 
 This is the amount a single call has asked for, so two calls with 10 tokens are not a match for `requested: 20`. A `LeakyBucket#fillup` which overflows the bucket counts with the amount requested, also if the bucket was full already.
 
-With RSpec there are matchers as well:
+With RSpec you get matchers instead:
 
 ```ruby
 expect { post "/login" }.to increment_throttle("login:127.0.0.1")

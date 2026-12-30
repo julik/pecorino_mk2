@@ -72,12 +72,6 @@ RSpec.describe "Pecorino matchers" do
     expect { expect(throttle).not_to be_throttled }.to raise_error(RSpec::Expectations::ExpectationNotMetError, /but it is/)
   end
 
-  it "assertions" do
-    expect(assert_throttle_incremented(key: "login") { throttle.request && 1 }).to eq(1)
-    expect { refute_throttle_incremented }.to raise_error(RSpec::Expectations::ExpectationNotMetError, /not to be incremented/)
-    expect { assert_throttled(key: "login") }.to raise_error(RSpec::Expectations::ExpectationNotMetError)
-  end
-
   context "with the real one" do
     use_real_pecorino!
 

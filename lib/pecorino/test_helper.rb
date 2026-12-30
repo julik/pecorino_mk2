@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "active_support/core_ext/class/attribute"
-require_relative "test_assertions"
 
 # Gives every test its own, empty Pecorino which keeps the throttles in memory. Works with Minitest and with RSpec. If you use Rails
 # it gets included automatically, otherwise do it yourself:
@@ -22,10 +21,8 @@ require_relative "test_assertions"
 #       post "/login"
 #     end
 #
-# See {Pecorino::TestAssertions} for the assertions and {Pecorino::TestAssertions::RSpecMatchers} for the RSpec matchers
+# See {Pecorino::TestAssertions::Minitest} for the assertions and {Pecorino::TestAssertions::RSpec} for the RSpec matchers
 module Pecorino::TestHelper
-  include Pecorino::TestAssertions
-
   module ClassMethods
     # Use the in-memory Pecorino for the tests in this class (or RSpec context), and everything nested in it. This is the default.
     #
@@ -65,7 +62,7 @@ module Pecorino::TestHelper
     if defined?(RSpec::Core::ExampleGroup) && base <= RSpec::Core::ExampleGroup
       # "around" also wraps the "before" hooks from the RSpec configuration. rspec-rails would call the Minitest hooks
       # as well, so an example group should only get one of the two.
-      base.include(Pecorino::TestAssertions::RSpecMatchers)
+      base.include(Pecorino::TestAssertions::RSpec)
       base.around do |example|
         install_test_pecorino
         example.run
@@ -73,6 +70,7 @@ module Pecorino::TestHelper
         uninstall_test_pecorino
       end
     else
+      base.include(Pecorino::TestAssertions::Minitest)
       base.include(MinitestHooks)
     end
   end
