@@ -11,7 +11,7 @@ class Pecorino::TestAssertions::Subject
       raise ArgumentError, "key must be a String, a Regexp, a throttle or throttles, but it was #{key.inspect}"
     end
     if (own_adapter = key.instance_variable_get(:@adapter)) && !own_adapter.equal?(adapter)
-      raise ArgumentError, "#{name} was created with an explicit adapter: and does not use test_pecorino"
+      raise ArgumentError, "#{name} was created with an explicit adapter: and does not use fake_pecorino"
     end
   end
 

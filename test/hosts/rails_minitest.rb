@@ -9,12 +9,12 @@ require "rails/test_help"
 
 class DefaultTest < ActiveSupport::TestCase
   setup { @adapter_in_setup = Pecorino.adapter }
-  teardown { raise "Restored too early" unless Pecorino.adapter.equal?(test_pecorino) }
+  teardown { raise "Restored too early" unless Pecorino.adapter.equal?(fake_pecorino) }
 
   test "uses the test adapter, also in setup" do
     assert_kind_of Pecorino::TestAdapter, Pecorino.adapter
-    assert_same test_pecorino, Pecorino.adapter
-    assert_same test_pecorino, @adapter_in_setup
+    assert_same fake_pecorino, Pecorino.adapter
+    assert_same fake_pecorino, @adapter_in_setup
   end
 
   # If the state were shared one of these would get blocked
@@ -37,10 +37,10 @@ class LoginTest < ActionDispatch::IntegrationTest
   end
 
   test "refuses further attempts" do
-    test_pecorino.fill!(key: "login:127.0.0.1")
+    fake_pecorino.fill!(key: "login:127.0.0.1")
     post "/login", params: {password: "correct"}
     assert_response :too_many_requests
-    test_pecorino.drain!
+    fake_pecorino.drain!
     post "/login", params: {password: "correct"}
     assert_response :ok
   end
@@ -60,15 +60,15 @@ end
 class InheritsRealTest < RealTestCase
   test "uses the adapter of the application" do
     assert_same REAL_ADAPTER, Pecorino.adapter
-    assert_raises(RuntimeError) { test_pecorino }
+    assert_raises(RuntimeError) { fake_pecorino }
   end
 end
 
 class BackToTestAdapterTest < RealTestCase
-  use_test_pecorino!
+  use_fake_pecorino!
 
   test "uses the test adapter" do
-    assert_same test_pecorino, Pecorino.adapter
+    assert_same fake_pecorino, Pecorino.adapter
   end
 end
 

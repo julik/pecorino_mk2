@@ -236,11 +236,11 @@ class LoginTest < ActionDispatch::IntegrationTest
   end
 
   test "refuses to log in once there were too many attempts" do
-    test_pecorino.fill!(key: "login:127.0.0.1")
+    fake_pecorino.fill!(key: "login:127.0.0.1")
     post "/login", params: {password: "correct"}
     assert_response :too_many_requests
 
-    test_pecorino.drain!
+    fake_pecorino.drain!
     post "/login", params: {password: "correct"}
     assert_response :ok
   end
@@ -256,20 +256,20 @@ end
 
 ### Preparing a throttle
 
-`test_pecorino.fill!` makes throttles refuse requests until you call `test_pecorino.drain!`. There is no bucket behind this, so nothing can leak out of it: a filled throttle stays filled no matter how long your test takes, whether you move the time, or whether tokens get refunded. The throttles do not have to exist yet, and you do not need to know the capacity - so there is no reason to stub anything or to send lots of requests just to get to a 429:
+`fake_pecorino.fill!` makes throttles refuse requests until you call `fake_pecorino.drain!`. There is no bucket behind this, so nothing can leak out of it: a filled throttle stays filled no matter how long your test takes, whether you move the time, or whether tokens get refunded. The throttles do not have to exist yet, and you do not need to know the capacity - so there is no reason to stub anything or to send lots of requests just to get to a 429:
 
 ```ruby
-test_pecorino.fill!                             # any throttle
-test_pecorino.fill!(key: /\Alogin-account:/)    # just some of them
-test_pecorino.fill!(key: /\Alogin/, leaving: 1) # one more token fits
-test_pecorino.fill! { post "/login" }           # drained after the block
-test_pecorino.drain!                            # they accept requests again, also takes a key:
+fake_pecorino.fill!                             # any throttle
+fake_pecorino.fill!(key: /\Alogin-account:/)    # just some of them
+fake_pecorino.fill!(key: /\Alogin/, leaving: 1) # one more token fits
+fake_pecorino.fill! { post "/login" }           # drained after the block
+fake_pecorino.drain!                            # they accept requests again, also takes a key:
 ```
 
 If your code tries again when it gets refused, let the throttle open after a number of refusals. There is no need to wait for anything:
 
 ```ruby
-test_pecorino.fill!(key: "api", refusals: 2)
+fake_pecorino.fill!(key: "api", refusals: 2)
 assert_equal :delivered, deliver_with_retries # Succeeds with the 3rd attempt
 ```
 
@@ -284,8 +284,8 @@ To block a throttle right away, or for a specific duration, use `Pecorino::Block
 If you would rather not repeat the keys in your tests ask for the throttles which something has touched. You can compare them, and fill them:
 
 ```ruby
-janes = test_pecorino.throttles_touched { log_in_as "jane" }
-bobs = test_pecorino.throttles_touched { log_in_as "bob" }
+janes = fake_pecorino.throttles_touched { log_in_as "jane" }
+bobs = fake_pecorino.throttles_touched { log_in_as "bob" }
 assert_equal ["login-ip:127.0.0.1"], (janes & bobs).keys # They only share the throttle for the IP
 
 (janes - bobs).fill!
@@ -299,7 +299,7 @@ This is always a collection, so if there should be just one use `sole`. It is `E
 
 ```ruby
 post "/refunded"
-assert_equal 0, test_pecorino.throttles_touched(key: /\Abudget:/).sole.level
+assert_equal 0, fake_pecorino.throttles_touched(key: /\Abudget:/).sole.level
 ```
 
 Throttles which only got checked using `able_to_accept?` are included. A request which got refused by the first throttle never gets to the second one, so use a request that succeeds.
@@ -376,21 +376,21 @@ The assertions do not work for throttles with an explicit `adapter:`, as those w
 
 The throttles follow `travel_to`, `travel` and `freeze_time` from Rails and `Timecop`. There are also a few controls which only affect the throttles, and not `Time.now`:
 
-* `test_pecorino.travel!(duration)` moves the time, also backwards with a negative duration
-* `test_pecorino.freeze_time!` stops the time. It takes precedence over Rails and Timecop until you call `unfreeze_time!`
-* `test_pecorino.clear!` removes all the leaky buckets and blocks, and makes the assertions start from scratch
+* `fake_pecorino.travel!(duration)` moves the time, also backwards with a negative duration
+* `fake_pecorino.freeze_time!` stops the time. It takes precedence over Rails and Timecop until you call `unfreeze_time!`
+* `fake_pecorino.clear!` removes all the leaky buckets and blocks, and makes the assertions start from scratch
 
 Leap seconds, NTP corrections and other changes of the system clock do not affect the throttles in your tests. A few things we can't solve for you:
 
 * Tests take time and the buckets leak meanwhile, so a bucket which leaks quickly may accept more than its capacity. If your test goes right up to the limit freeze the time first, or use `fill!` or `assert_throttled_after`.
-* `travel` and `travel_to` of Rails cut off the fraction of the second. If you travel by exactly `block_for` you may arrive just before the block ends. Buckets will also leak for up to a second less than you expect. Use `travel(duration, with_usec: true)` or `test_pecorino.travel!`, and it will be exact.
+* `travel` and `travel_to` of Rails cut off the fraction of the second. If you travel by exactly `block_for` you may arrive just before the block ends. Buckets will also leak for up to a second less than you expect. Use `travel(duration, with_usec: true)` or `fake_pecorino.travel!`, and it will be exact.
 * If the system clock changes after your test has replaced `Time.now`, but before anything has used Pecorino, that change looks the same as time travel.
-* `retry_after` and `blocked_until` are based on `Time.now`. If that changes between getting a `Throttle::State` and looking at it they will be off, and `test_pecorino.travel!` has no effect on a `State` you already hold.
-* You can run tests in parallel threads, and each of them will have its own throttles. This also works in threads started by the test. But if the tests share a server or a thread pool we can't tell which of them a request belongs to, and will raise. Rails and Timecop also change `Time.now` for all of the threads, so use `test_pecorino.travel!` there.
+* `retry_after` and `blocked_until` are based on `Time.now`. If that changes between getting a `Throttle::State` and looking at it they will be off, and `fake_pecorino.travel!` has no effect on a `State` you already hold.
+* You can run tests in parallel threads, and each of them will have its own throttles. This also works in threads started by the test. But if the tests share a server or a thread pool we can't tell which of them a request belongs to, and will raise. Rails and Timecop also change `Time.now` for all of the threads, so use `fake_pecorino.travel!` there.
 
 ### Using the actual adapter
 
-To test with the adapter of your application call `use_real_pecorino!`. `test_pecorino` and the assertions are then not available. This applies to the entire test class or RSpec context and everything nested in it, where you can go back with `use_test_pecorino!`:
+To test with the adapter of your application call `use_real_pecorino!`. `fake_pecorino` and the assertions are then not available. This applies to the entire test class or RSpec context and everything nested in it, where you can go back with `use_fake_pecorino!`:
 
 ```ruby
 class WalletWithdrawalTest < ActiveSupport::TestCase

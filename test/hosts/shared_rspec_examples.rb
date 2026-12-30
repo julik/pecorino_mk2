@@ -9,8 +9,8 @@ end
 RSpec.describe "Pecorino" do
   it "uses the test adapter, also in hooks" do
     expect(Pecorino.adapter).to be_a(Pecorino::TestAdapter)
-    expect(Pecorino.adapter).to equal(test_pecorino)
-    expect(@adapter_in_config_hook).to equal(test_pecorino)
+    expect(Pecorino.adapter).to equal(fake_pecorino)
+    expect(@adapter_in_config_hook).to equal(fake_pecorino)
   end
 
   2.times do |n|
@@ -18,7 +18,7 @@ RSpec.describe "Pecorino" do
       throttle = Pecorino::Throttle.new(key: "t", capacity: 1, over_time: 60)
       throttle.request!
       expect { throttle.request! }.to raise_error(Pecorino::Throttle::Throttled)
-      test_pecorino.travel!(120)
+      fake_pecorino.travel!(120)
       throttle.request!
     end
   end
@@ -28,7 +28,7 @@ RSpec.describe "Pecorino" do
 
     it "uses the adapter of the application" do
       expect(Pecorino.adapter).to equal(REAL_ADAPTER)
-      expect { test_pecorino }.to raise_error(/use_test_pecorino!/)
+      expect { fake_pecorino }.to raise_error(/use_fake_pecorino!/)
     end
 
     context "nested" do
@@ -37,17 +37,17 @@ RSpec.describe "Pecorino" do
       end
 
       context "with the test one again" do
-        use_test_pecorino!
+        use_fake_pecorino!
 
         it "overrides" do
-          expect(Pecorino.adapter).to equal(test_pecorino)
+          expect(Pecorino.adapter).to equal(fake_pecorino)
         end
       end
     end
   end
 
   it "is not affected by the sibling context" do
-    expect(Pecorino.adapter).to equal(test_pecorino)
+    expect(Pecorino.adapter).to equal(fake_pecorino)
   end
 end
 
@@ -75,7 +75,7 @@ RSpec.describe "Pecorino matchers" do
   it "be_throttled" do
     expect(throttle).not_to be_throttled
     expect { expect("login").to be_throttled }.to raise_error(RSpec::Expectations::ExpectationNotMetError, /no throttle "login" during/)
-    test_pecorino.fill!(key: throttle)
+    fake_pecorino.fill!(key: throttle)
     throttle.request
     expect("login").to be_throttled.for(3600)
     expect(/log/).to be_throttled
@@ -88,7 +88,7 @@ RSpec.describe "Pecorino matchers" do
   end
 
   it "throttles_touched and fill!" do
-    touched = test_pecorino.throttles_touched { throttle.request! }
+    touched = fake_pecorino.throttles_touched { throttle.request! }
     expect(touched.keys).to contain_exactly("login")
     touched.fill!
     expect { throttle.request! }.to raise_error(Pecorino::Throttle::Throttled)
@@ -96,17 +96,17 @@ RSpec.describe "Pecorino matchers" do
   end
 
   it "mentions refused requests if an example fails" do
-    test_pecorino.fill!
+    fake_pecorino.fill!
     throttle.request
-    expect(Pecorino::TestAssertions::FailureNote.for(test_pecorino, "")).to match(/"login": refused 1 token/)
+    expect(Pecorino::TestAssertions::FailureNote.for(fake_pecorino, "")).to match(/"login": refused 1 token/)
   end
 
   context "with the real one" do
     use_real_pecorino!
 
     it "explains itself" do
-      expect { expect {}.not_to increment_any_throttles }.to raise_error(/use_test_pecorino!/)
-      expect { expect("a").not_to be_throttled }.to raise_error(/use_test_pecorino!/)
+      expect { expect {}.not_to increment_any_throttles }.to raise_error(/use_fake_pecorino!/)
+      expect { expect("a").not_to be_throttled }.to raise_error(/use_fake_pecorino!/)
     end
   end
 end

@@ -8,13 +8,13 @@ RSpec.configure { |config| config.include Pecorino::TestHelper }
 
 RSpec.describe "Failing" do
   it "fails because of a throttle" do
-    test_pecorino.fill!
+    fake_pecorino.fill!
     Pecorino::Throttle.new(key: "login", capacity: 1, over_time: 60).request
     expect(429).to eq(200)
   end
 
   it "fails because of the wrong key" do
-    test_pecorino.fill!(key: "signup")
+    fake_pecorino.fill!(key: "signup")
     expect(200).to eq(429)
   end
 end

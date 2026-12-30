@@ -16,11 +16,11 @@ module Pecorino::TestAssertions::Minitest
   # @param requested[Numeric, nil] how many tokens a single call has requested. Two calls with 10 tokens are not a call with 20.
   # @param times[Integer, nil] the exact number of calls, with that many tokens if `requested` is given
   # @yield if a block is given only the increments made in the block count, otherwise it is all of them since the test started or
-  #   `test_pecorino.clear!` got called
+  #   `fake_pecorino.clear!` got called
   # @return [Object] the return value of the block
   def assert_throttle_incremented(key:, requested: nil, times: nil, &block)
     raise ArgumentError, "key must not be nil" if key.nil?
-    increments = Pecorino::TestAssertions::Increments.new(test_pecorino, key: key, requested: requested, times: times)
+    increments = Pecorino::TestAssertions::Increments.new(fake_pecorino, key: key, requested: requested, times: times)
     result = increments.during(&block) if block
     assert(increments.expected?, -> { increments.failure_message })
     result
@@ -36,7 +36,7 @@ module Pecorino::TestAssertions::Minitest
   # @param key[String, Regexp, Pecorino::Throttle, Pecorino::TestThrottles, nil] the throttle which has to refuse the call
   # @return [void]
   def assert_throttled_after(n_times, key: nil, &block)
-    limit = Pecorino::TestAssertions::Limit.new(test_pecorino, n_times, key: key)
+    limit = Pecorino::TestAssertions::Limit.new(fake_pecorino, n_times, key: key)
     assert(limit.reached?(&block), -> { limit.failure_message })
   end
 
@@ -50,7 +50,7 @@ module Pecorino::TestAssertions::Minitest
   # @return [Object] the return value of the block
   def refute_throttle_incremented(key:, &block)
     raise ArgumentError, "key must not be nil" if key.nil?
-    increments = Pecorino::TestAssertions::Increments.new(test_pecorino, key: key)
+    increments = Pecorino::TestAssertions::Increments.new(fake_pecorino, key: key)
     result = increments.during(&block) if block
     assert(increments.refuted?, -> { increments.failure_message_when_negated })
     result
@@ -63,7 +63,7 @@ module Pecorino::TestAssertions::Minitest
   # @yield if a block is given only the increments made in the block count
   # @return [Object] the return value of the block
   def refute_any_throttles_incremented(&block)
-    increments = Pecorino::TestAssertions::Increments.new(test_pecorino)
+    increments = Pecorino::TestAssertions::Increments.new(fake_pecorino)
     result = increments.during(&block) if block
     assert(increments.refuted?, -> { increments.failure_message_when_negated })
     result
@@ -79,7 +79,7 @@ module Pecorino::TestAssertions::Minitest
   # @return [Object] the return value of the block
   def assert_throttle_filled(key:, &block)
     raise ArgumentError, "key must not be nil" if key.nil?
-    filling = Pecorino::TestAssertions::Filling.new(test_pecorino, key: key)
+    filling = Pecorino::TestAssertions::Filling.new(fake_pecorino, key: key)
     result = filling.during(&block) if block
     assert(filling.expected?, -> { filling.failure_message })
     result
@@ -93,7 +93,7 @@ module Pecorino::TestAssertions::Minitest
   # @return [Object] the return value of the block
   def refute_throttle_filled(key:, &block)
     raise ArgumentError, "key must not be nil" if key.nil?
-    filling = Pecorino::TestAssertions::Filling.new(test_pecorino, key: key)
+    filling = Pecorino::TestAssertions::Filling.new(fake_pecorino, key: key)
     result = filling.during(&block) if block
     assert(filling.refuted?, -> { filling.failure_message_when_negated })
     result
@@ -108,7 +108,7 @@ module Pecorino::TestAssertions::Minitest
   # @return [void]
   def assert_throttled(key:, block_for: nil)
     raise ArgumentError, "key must not be nil" if key.nil?
-    blocks = Pecorino::TestAssertions::Blocks.new(test_pecorino, key: key, block_for: block_for)
+    blocks = Pecorino::TestAssertions::Blocks.new(fake_pecorino, key: key, block_for: block_for)
     assert(blocks.expected?, -> { blocks.failure_message })
   end
 
@@ -119,7 +119,7 @@ module Pecorino::TestAssertions::Minitest
   # @return [void]
   def refute_throttled(key:)
     raise ArgumentError, "key must not be nil" if key.nil?
-    blocks = Pecorino::TestAssertions::Blocks.new(test_pecorino, key: key)
+    blocks = Pecorino::TestAssertions::Blocks.new(fake_pecorino, key: key)
     assert(blocks.refuted?, -> { blocks.failure_message_when_negated })
   end
 end

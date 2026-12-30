@@ -14,7 +14,7 @@ module Pecorino::TestAssertions::RSpec
   # @param key[String, Regexp, Pecorino::Throttle, Pecorino::LeakyBucket] the throttle
   def increment_throttle(key)
     raise ArgumentError, "key must not be nil" if key.nil?
-    Pecorino::TestAssertions::IncrementThrottle.new(test_pecorino, key)
+    Pecorino::TestAssertions::IncrementThrottle.new(fake_pecorino, key)
   end
 
   # Checks that not a single throttle has accepted tokens in the block, only works with `not_to`. With `not_to increment_throttle(key)`
@@ -23,7 +23,7 @@ module Pecorino::TestAssertions::RSpec
   # @example
   #   expect { get "/" }.not_to increment_any_throttles
   def increment_any_throttles
-    Pecorino::TestAssertions::IncrementThrottle.new(test_pecorino, nil)
+    Pecorino::TestAssertions::IncrementThrottle.new(fake_pecorino, nil)
   end
 
   # Checks that the throttle or bucket got full at some point in the block, even if it has leaked since
@@ -33,7 +33,7 @@ module Pecorino::TestAssertions::RSpec
   # @param key[String, Regexp, Pecorino::Throttle, Pecorino::LeakyBucket, Pecorino::TestThrottles] the throttle
   def fill_throttle(key)
     raise ArgumentError, "key must not be nil" if key.nil?
-    Pecorino::TestAssertions::FillThrottle.new(test_pecorino, key)
+    Pecorino::TestAssertions::FillThrottle.new(fake_pecorino, key)
   end
 
   # Checks that the block can be called that many times, and gets refused the next time. The time stands still for the throttles meanwhile,
@@ -44,7 +44,7 @@ module Pecorino::TestAssertions::RSpec
   # @param n_times[Integer] how many calls have to be accepted
   # @param key[String, Regexp, Pecorino::Throttle, Pecorino::TestThrottles, nil] the throttle which has to refuse the call
   def be_throttled_after(n_times, key: nil)
-    Pecorino::TestAssertions::BeThrottledAfter.new(test_pecorino, n_times, key: key)
+    Pecorino::TestAssertions::BeThrottledAfter.new(fake_pecorino, n_times, key: key)
   end
 
   # Checks that the throttle is blocked at the moment, and with `for` how much longer that lasts - give or take one second
@@ -52,6 +52,6 @@ module Pecorino::TestAssertions::RSpec
   # @example
   #   expect("login:127.0.0.1").to be_throttled.for(1.hour)
   def be_throttled
-    Pecorino::TestAssertions::BeThrottled.new(test_pecorino)
+    Pecorino::TestAssertions::BeThrottled.new(fake_pecorino)
   end
 end

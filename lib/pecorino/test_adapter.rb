@@ -8,7 +8,7 @@ require_relative "adapters/base_adapter"
 #
 # When nothing replaces `Time.now` the wall clock is ignored, so leap seconds and NTP corrections do not affect your tests.
 #
-# You normally get it from `test_pecorino` in your tests, see {Pecorino::TestHelper}
+# You normally get it from `fake_pecorino` in your tests, see {Pecorino::TestHelper}
 class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
   SECOND = 1_000_000_000
   CLOCK_RESOLUTION = 1_000 # On macOS, other platforms are more precise
@@ -107,9 +107,9 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
   # what they are.
   #
   # @example
-  #   test_pecorino.fill!
-  #   test_pecorino.fill!(key: /login/, leaving: 1)
-  #   test_pecorino.fill!(key: "api", refusals: 2) # The 3rd attempt succeeds
+  #   fake_pecorino.fill!
+  #   fake_pecorino.fill!(key: /login/, leaving: 1)
+  #   fake_pecorino.fill!(key: "api", refusals: 2) # The 3rd attempt succeeds
   # @param key[String, Regexp, Pecorino::Throttle, Pecorino::LeakyBucket, Pecorino::TestThrottle, Pecorino::TestThrottles, nil] which
   #   throttles to fill. If omitted it will be all of them.
   # @param leaving[Numeric] how many tokens should still fit
@@ -150,8 +150,8 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
   # Returns the throttles which got used, including those which only got checked with `able_to_accept?`
   #
   # @example
-  #   janes = test_pecorino.throttles_touched { login_as "jane" }
-  #   bobs = test_pecorino.throttles_touched { login_as "bob" }
+  #   janes = fake_pecorino.throttles_touched { login_as "jane" }
+  #   bobs = fake_pecorino.throttles_touched { login_as "bob" }
   #   assert_empty janes & bobs
   # @param key[String, Regexp, Pecorino::Throttle, nil] only return the throttles which match
   # @yield if a block is given only the throttles used in the block, otherwise it is all of them since the test started

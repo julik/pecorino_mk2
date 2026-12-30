@@ -11,7 +11,7 @@ class TestHelperTest < ActiveSupport::TestCase
     def self.runnable_methods = [] # Only runs when we want it to
 
     def test_passing
-      assert_same test_pecorino, Pecorino.adapter
+      assert_same fake_pecorino, Pecorino.adapter
     end
 
     def test_failing
@@ -57,17 +57,17 @@ class TestHelperTest < ActiveSupport::TestCase
     def test_isolation
       200.times do |n|
         throttle = Pecorino::Throttle.new(key: "shared", capacity: 1, over_time: 3600)
-        assert_same test_pecorino, Thread.new { Fiber.new { Pecorino.adapter }.resume }.value
+        assert_same fake_pecorino, Thread.new { Fiber.new { Pecorino.adapter }.resume }.value
         assert_throttle_incremented(key: throttle, times: 1) { throttle.request! }
         Thread.pass
         assert_predicate throttle.request, :blocked?
-        test_pecorino.clear!
+        fake_pecorino.clear!
       end
     end
 
     def test_server
       SERVER_REQUESTS << true
-      assert_same test_pecorino, SERVER_RESPONSES.pop
+      assert_same fake_pecorino, SERVER_RESPONSES.pop
     end
   end
 
@@ -148,26 +148,26 @@ class TestHelperTest < ActiveSupport::TestCase
     end
 
     def test_filled_something_else
-      test_pecorino.fill!(key: "lgoin")
-      test_pecorino.fill!(key: /signup/)
+      fake_pecorino.fill!(key: "lgoin")
+      fake_pecorino.fill!(key: /signup/)
       Pecorino::Throttle.new(key: "login", capacity: 1, over_time: 60).request
       assert_equal 429, 200
     end
 
     def test_filled_and_unused
-      test_pecorino.fill!
+      fake_pecorino.fill!
       flunk "Unrelated"
     end
 
     def test_filled_after_use
       request(1)
-      test_pecorino.fill!(key: "login")
+      fake_pecorino.fill!(key: "login")
       flunk "Unrelated"
     end
 
     def test_filled_and_explained_already
       request(1)
-      test_pecorino.fill!(key: "signup")
+      fake_pecorino.fill!(key: "signup")
       refute_throttled(key: "signup")
     end
 

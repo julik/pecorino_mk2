@@ -10,7 +10,7 @@ RSpec.describe "Pecorino", type: :model do
 
   it "installs just one test adapter" do
     expect(Pecorino::TestAdapter).not_to receive(:new)
-    expect(Pecorino.adapter).to equal(test_pecorino)
+    expect(Pecorino.adapter).to equal(fake_pecorino)
   end
 
   it "follows the Rails time helpers" do

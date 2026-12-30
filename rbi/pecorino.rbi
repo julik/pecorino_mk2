@@ -882,11 +882,11 @@ SQL
   #       config.include Pecorino::TestHelper
   #     end
   # 
-  # Inside of a test you can control it via `test_pecorino`:
+  # Inside of a test you can control it via `fake_pecorino`:
   # 
   #     test "allows another attempt after an hour" do
   #       post "/login"
-  #       test_pecorino.travel!(1.hour)
+  #       fake_pecorino.travel!(1.hour)
   #       post "/login"
   #     end
   # 
@@ -897,22 +897,22 @@ SQL
     sig { params(base: T.untyped).returns(T.untyped) }
     def self.included(base); end
 
-    # Returns the Pecorino used in this test, for controlling the time and removing throttles
+    # Returns the Pecorino used in this test, for filling throttles, finding out which ones get used and controlling the time
     sig { returns(Pecorino::TestAdapter) }
-    def test_pecorino; end
+    def fake_pecorino; end
 
     # sord omit - no YARD return type given, using untyped
     sig { returns(T.untyped) }
-    def install_test_pecorino; end
+    def install_fake_pecorino; end
 
     # sord omit - no YARD return type given, using untyped
     sig { returns(T.untyped) }
-    def uninstall_test_pecorino; end
+    def uninstall_fake_pecorino; end
 
     module ClassMethods
       # Use the in-memory Pecorino for the tests in this class (or RSpec context), and everything nested in it. This is the default.
       sig { void }
-      def use_test_pecorino!; end
+      def use_fake_pecorino!; end
 
       # Use the Pecorino adapter of your application for the tests in this class (or RSpec context), and everything nested in it
       sig { void }
@@ -1093,7 +1093,7 @@ SQL
   # 
   # When nothing replaces `Time.now` the wall clock is ignored, so leap seconds and NTP corrections do not affect your tests.
   # 
-  # You normally get it from `test_pecorino` in your tests, see {Pecorino::TestHelper}
+  # You normally get it from `fake_pecorino` in your tests, see {Pecorino::TestHelper}
   class TestAdapter < Pecorino::Adapters::BaseAdapter
     SECOND = T.let(1_000_000_000, T.untyped)
     CLOCK_RESOLUTION = T.let(1_000, T.untyped)
@@ -1108,27 +1108,39 @@ SQL
     sig { void }
     def clear!; end
 
-    # Fills throttles, so that they refuse the next request and become blocked. This also applies to throttles which only get used later on,
-    # so there is no need to know what they are. They only leak when you move the time, and not because the test takes long.
+    # Makes throttles refuse requests until you call `drain!`. Nothing else will make them accept a request: not the time your test takes,
+    # not moving the time, and not a refund. This also applies to throttles which only get used later on, so there is no need to know
+    # what they are.
     # 
     # _@param_ `key` — which throttles to fill. If omitted it will be all of them.
     # 
     # _@param_ `leaving` — how many tokens should still fit
     # 
+    # _@param_ `refusals` — drain a throttle once it has refused this many times. Finding it blocked or full counts as well.
+    # 
+    # _@return_ — the return value of the block
+    # 
     # ```ruby
-    # test_pecorino.fill!
-    # test_pecorino.fill!(key: /login/, leaving: 1)
+    # fake_pecorino.fill!
+    # fake_pecorino.fill!(key: /login/, leaving: 1)
+    # fake_pecorino.fill!(key: "api", refusals: 2) # The 3rd attempt succeeds
     # ```
-    sig { params(key: T.nilable(T.any(String, Regexp, Pecorino::Throttle, Pecorino::LeakyBucket, Pecorino::TestThrottle, Pecorino::TestThrottles)), leaving: Numeric).void }
-    def fill!(key: nil, leaving: 0); end
+    sig { params(key: T.nilable(T.any(String, Regexp, Pecorino::Throttle, Pecorino::LeakyBucket, Pecorino::TestThrottle, Pecorino::TestThrottles)), leaving: Numeric, refusals: T.nilable(Integer)).returns(Object) }
+    def fill!(key: nil, leaving: 0, refusals: nil); end
+
+    # Empties throttles and lifts their blocks, so that they accept requests again. From then on they behave like they do in production.
+    # 
+    # _@param_ `key` — which throttles to drain. If omitted it will be all of them.
+    sig { params(key: T.nilable(T.any(String, Regexp, Pecorino::Throttle, Pecorino::LeakyBucket, Pecorino::TestThrottle, Pecorino::TestThrottles))).void }
+    def drain!(key: nil); end
 
     # Returns the throttles which got used, including those which only got checked with `able_to_accept?`
     # 
     # _@param_ `key` — only return the throttles which match
     # 
     # ```ruby
-    # janes = test_pecorino.throttles_touched { login_as "jane" }
-    # bobs = test_pecorino.throttles_touched { login_as "bob" }
+    # janes = fake_pecorino.throttles_touched { login_as "jane" }
+    # bobs = fake_pecorino.throttles_touched { login_as "bob" }
     # assert_empty janes & bobs
     # ```
     sig { params(key: T.nilable(T.any(String, Regexp, Pecorino::Throttle))).returns(Pecorino::TestThrottles) }
@@ -1216,6 +1228,10 @@ SQL
     # What was meant to be filled, but did not get used afterwards
     sig { returns(T.untyped) }
     def unused_fills; end
+
+    # sord omit - no YARD type given for "key", using untyped
+    sig { params(key: T.untyped).returns(T::Boolean) }
+    def filled?(key); end
 
     # sord omit - no YARD return type given, using untyped
     sig { returns(T.untyped) }
@@ -1342,15 +1358,32 @@ SQL
 
     # sord omit - no YARD type given for "key", using untyped
     # sord omit - no YARD return type given, using untyped
-    # Needs the limits, so only call it after `level_after_leak`
+    # Needs the limits, so they have to be stored first
     sig { params(key: T.untyped).returns(T.untyped) }
     def steady_level(key); end
 
     # sord omit - no YARD type given for "key", using untyped
     # sord omit - no YARD return type given, using untyped
-    # The last `fill!` which applies, unless the throttle was used since
+    # To be used when the application uses the throttle. The block gets set after the last refusal was counted, so the throttle can only be
+    # drained once it gets used again.
     sig { params(key: T.untyped).returns(T.untyped) }
-    def fill_for(key); end
+    def latch_for(key); end
+
+    # sord omit - no YARD type given for "key", using untyped
+    # sord omit - no YARD return type given, using untyped
+    sig { params(key: T.untyped).returns(T.untyped) }
+    def closed_latch(key); end
+
+    # sord omit - no YARD type given for "key", using untyped
+    # sord omit - no YARD return type given, using untyped
+    # The most recent `fill!` or `drain!` wins
+    sig { params(key: T.untyped).returns(T.untyped) }
+    def last_latch(key); end
+
+    # sord omit - no YARD type given for "key", using untyped
+    # sord omit - no YARD return type given, using untyped
+    sig { params(key: T.untyped).returns(T.untyped) }
+    def empty(key); end
 
     # sord omit - no YARD type given for "level", using untyped
     # sord omit - no YARD type given for "elapsed", using untyped
@@ -1419,28 +1452,6 @@ SQL
       attr_accessor :filled
     end
 
-    class Fill < Struct
-      # Returns the value of attribute number
-      sig { returns(Object) }
-      attr_accessor :number
-
-      # Returns the value of attribute subject
-      sig { returns(Object) }
-      attr_accessor :subject
-
-      # Returns the value of attribute leaving
-      sig { returns(Object) }
-      attr_accessor :leaving
-
-      # Returns the value of attribute time
-      sig { returns(Object) }
-      attr_accessor :time
-
-      # Returns the value of attribute travelled
-      sig { returns(Object) }
-      attr_accessor :travelled
-    end
-
     # The `steady_level` only leaks when the test moves the time, and not because the test takes time
     class Bucket < Struct
       # Returns the value of attribute number
@@ -1467,6 +1478,72 @@ SQL
       sig { returns(Object) }
       attr_accessor :travelled
     end
+
+    # What `fill!` and `drain!` have decided about the throttles. While it is closed there is no bucket involved, and so nothing can leak.
+    class Latch
+      # sord omit - no YARD type given for "number", using untyped
+      # sord omit - no YARD type given for "subject", using untyped
+      # sord omit - no YARD type given for "leaving:", using untyped
+      # sord omit - no YARD type given for "refusals:", using untyped
+      # sord omit - no YARD type given for "open:", using untyped
+      sig do
+        params(
+          number: T.untyped,
+          subject: T.untyped,
+          leaving: T.untyped,
+          refusals: T.untyped,
+          open: T.untyped
+        ).void
+      end
+      def initialize(number, subject, leaving: 0, refusals: nil, open: false); end
+
+      sig { returns(T::Boolean) }
+      def fill?; end
+
+      # sord omit - no YARD type given for "key", using untyped
+      sig { params(key: T.untyped).returns(T::Boolean) }
+      def closed?(key); end
+
+      # sord omit - no YARD type given for "key", using untyped
+      sig { params(key: T.untyped).returns(T::Boolean) }
+      def used_up?(key); end
+
+      # sord omit - no YARD type given for "key", using untyped
+      # True just the first time it gets asked once the refusals are used up
+      sig { params(key: T.untyped).returns(T::Boolean) }
+      def drain_once?(key); end
+
+      sig { returns(T::Boolean) }
+      def limits_refusals?; end
+
+      # sord omit - no YARD type given for "key", using untyped
+      # sord omit - no YARD type given for "capacity", using untyped
+      # sord omit - no YARD return type given, using untyped
+      sig { params(key: T.untyped, capacity: T.untyped).returns(T.untyped) }
+      def room(key, capacity); end
+
+      # sord omit - no YARD type given for "key", using untyped
+      # sord omit - no YARD type given for "n_tokens", using untyped
+      # sord omit - no YARD type given for "capacity", using untyped
+      # sord omit - no YARD return type given, using untyped
+      sig { params(key: T.untyped, n_tokens: T.untyped, capacity: T.untyped).returns(T.untyped) }
+      def take(key, n_tokens, capacity); end
+
+      # sord omit - no YARD type given for "key", using untyped
+      # sord omit - no YARD return type given, using untyped
+      sig { params(key: T.untyped).returns(T.untyped) }
+      def refuse(key); end
+
+      # sord omit - no YARD type given for :number, using untyped
+      # Returns the value of attribute number.
+      sig { returns(T.untyped) }
+      attr_reader :number
+
+      # sord omit - no YARD type given for :subject, using untyped
+      # Returns the value of attribute subject.
+      sig { returns(T.untyped) }
+      attr_reader :subject
+    end
   end
 
   # A throttle or leaky bucket which was used in a test. Obtain it from {Pecorino::TestAdapter#throttles_touched}. It shows the throttle as it
@@ -1492,11 +1569,15 @@ SQL
     sig { returns(T::Boolean) }
     def blocked?; end
 
-    # Fills the throttle, so that it refuses the next request
-    # 
-    # _@param_ `leaving` — how many tokens should still fit
-    sig { params(leaving: Numeric).void }
-    def fill!(leaving: 0); end
+    # sord omit - no YARD type given for "**options", using untyped
+    # sord omit - no YARD return type given, using untyped
+    # Makes the throttle refuse requests until it gets drained, see {Pecorino::TestAdapter#fill!}
+    sig { params(options: T.untyped, block: T.untyped).returns(T.untyped) }
+    def fill!(**options, &block); end
+
+    # Makes the throttle accept requests again, see {Pecorino::TestAdapter#drain!}
+    sig { void }
+    def drain!; end
 
     # sord omit - no YARD type given for "other", using untyped
     # sord omit - no YARD return type given, using untyped
@@ -1514,6 +1595,10 @@ SQL
 
     sig { returns(String) }
     attr_reader :key
+
+    # sord omit - no YARD type given for :adapter, using untyped
+    sig { returns(T.untyped) }
+    attr_reader :adapter
   end
 
   # Gives every running test its own `Pecorino.adapter`, so that tests can run in parallel threads. The adapter is found via the storage of
@@ -1574,11 +1659,15 @@ SQL
     sig { returns(T::Array[String]) }
     def keys; end
 
-    # Fills all of these throttles, so that they refuse the next request
-    # 
-    # _@param_ `leaving` — how many tokens should still fit into each
-    sig { params(leaving: Numeric).void }
-    def fill!(leaving: 0); end
+    # sord omit - no YARD type given for "**options", using untyped
+    # sord omit - no YARD return type given, using untyped
+    # Makes all of these throttles refuse requests until they get drained, see {Pecorino::TestAdapter#fill!}
+    sig { params(options: T.untyped, block: T.untyped).returns(T.untyped) }
+    def fill!(**options, &block); end
+
+    # Makes all of these throttles accept requests again, see {Pecorino::TestAdapter#drain!}
+    sig { void }
+    def drain!; end
 
     # sord omit - no YARD type given for "other", using untyped
     # _@return_ — the throttles which are in both
@@ -1712,6 +1801,12 @@ SQL
       sig { params(number: T.untyped).returns(T::Boolean) }
       def refused_after?(number); end
 
+      # sord omit - no YARD type given for "events", using untyped
+      # With `able_to_accept?` the application refuses the call by itself. The call which takes the last token may look at the state as well,
+      # but that one got accepted.
+      sig { params(events: T.untyped).returns(T::Boolean) }
+      def found_full?(events); end
+
       sig { returns(T::Boolean) }
       def overflowed?; end
 
@@ -1831,6 +1926,13 @@ SQL
       # sord omit - no YARD return type given, using untyped
       sig { params(key: T.untyped, events: T.untyped).returns(T.untyped) }
       def capacity(key, events); end
+
+      # sord omit - no YARD type given for "key", using untyped
+      # sord omit - no YARD type given for "events", using untyped
+      # sord omit - no YARD return type given, using untyped
+      # Somebody who expects it to open because of `travel` will wonder
+      sig { params(key: T.untyped, events: T.untyped).returns(T.untyped) }
+      def filled(key, events); end
     end
 
     # @api private

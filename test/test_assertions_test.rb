@@ -139,9 +139,9 @@ class TestAssertionsTest < ActiveSupport::TestCase
         "login:127.0.0.1": found blocked once
     MESSAGE
 
-    test_pecorino.travel!(3600)
+    fake_pecorino.travel!(3600)
     bucket.fillup(2)
-    test_pecorino.fill!(key: "login:127.0.0.1")
+    fake_pecorino.fill!(key: "login:127.0.0.1")
     message = assert_fails do
       assert_throttle_incremented(key: "login:127.0.0", requested: 1, times: 2)
     end
@@ -184,7 +184,7 @@ class TestAssertionsTest < ActiveSupport::TestCase
     assert_match(/Expected a throttle matching \/\/ not to be throttled, but it is.\nBlocked throttles:\n  "login:127.0.0.1": for 3/, message)
 
     travel(2.hours) { refute_throttled(key: //) }
-    test_pecorino.travel!(30.minutes)
+    fake_pecorino.travel!(30.minutes)
     assert_throttled(key: //, block_for: 30.minutes)
   end
 
@@ -195,7 +195,7 @@ class TestAssertionsTest < ActiveSupport::TestCase
   end
 
   test "a filled throttle refuses the next request and becomes blocked" do
-    test_pecorino.fill!(key: "signup")
+    fake_pecorino.fill!(key: "signup")
     refute throttle("signup").able_to_accept?
     refute_throttled(key: "signup")
     assert_predicate bucket("signup").state, :full?
@@ -206,11 +206,11 @@ class TestAssertionsTest < ActiveSupport::TestCase
 
   test "clear! forgets the increments, also inside of a block" do
     throttle.request
-    test_pecorino.clear!
+    fake_pecorino.clear!
     refute_any_throttles_incremented
     assert_throttle_incremented(key: //, requested: 1) do
       throttle.request
-      test_pecorino.clear!
+      fake_pecorino.clear!
       throttle.request
     end
   end
@@ -234,7 +234,7 @@ class TestAssertionsTest < ActiveSupport::TestCase
 
   test "blocks in the cache of a CachedThrottle do not outlive clear! and travel!" do
     cached = Pecorino::CachedThrottle.new(ActiveSupport::Cache::MemoryStore.new, throttle(capacity: 1))
-    [-> { test_pecorino.clear! }, -> { test_pecorino.travel!(3600) }].each do |reset|
+    [-> { fake_pecorino.clear! }, -> { fake_pecorino.travel!(3600) }].each do |reset|
       cached.request!
       2.times { assert_raises(Pecorino::Throttle::Throttled) { cached.request! } }
       reset.call
@@ -248,7 +248,7 @@ class TestAssertionsTest < ActiveSupport::TestCase
     travel(2.minutes) { assert_predicate cached, :able_to_accept? }
     refute_predicate cached, :able_to_accept?
 
-    test_pecorino.freeze_time!
+    fake_pecorino.freeze_time!
     travel(2.minutes) { refute_predicate cached, :able_to_accept? }
   end
 
@@ -263,7 +263,7 @@ class TestAssertionsTest < ActiveSupport::TestCase
 
   test "explains itself when used with the real adapter" do
     [:test_increment, :test_throttled].each do |name|
-      assert_match(/uses the real one. Call use_test_pecorino!/, RealHost.new(name).run.failure.message)
+      assert_match(/uses the real one. Call use_fake_pecorino!/, RealHost.new(name).run.failure.message)
     end
   end
 end

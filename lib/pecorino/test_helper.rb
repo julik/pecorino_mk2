@@ -13,11 +13,11 @@ require "active_support/core_ext/class/attribute"
 #       config.include Pecorino::TestHelper
 #     end
 #
-# Inside of a test you can control it via `test_pecorino`:
+# Inside of a test you can control it via `fake_pecorino`:
 #
 #     test "allows another attempt after an hour" do
 #       post "/login"
-#       test_pecorino.travel!(1.hour)
+#       fake_pecorino.travel!(1.hour)
 #       post "/login"
 #     end
 #
@@ -27,7 +27,7 @@ module Pecorino::TestHelper
     # Use the in-memory Pecorino for the tests in this class (or RSpec context), and everything nested in it. This is the default.
     #
     # @return [void]
-    def use_test_pecorino!
+    def use_fake_pecorino!
       self.pecorino_test_adapter_enabled = true
     end
 
@@ -41,7 +41,7 @@ module Pecorino::TestHelper
 
   module MinitestHooks
     def before_setup
-      install_test_pecorino
+      install_fake_pecorino
       super
     end
 
@@ -49,16 +49,16 @@ module Pecorino::TestHelper
       super
     ensure
       failures.grep_v(::Minitest::Skip).each do |failure|
-        note = Pecorino::TestAssertions::FailureNote.for(@test_pecorino, failure.message) if @test_pecorino
+        note = Pecorino::TestAssertions::FailureNote.for(@fake_pecorino, failure.message) if @fake_pecorino
         failure.extend(Pecorino::TestAssertions::FailureNote::Message).pecorino_note = note if note
       end
-      uninstall_test_pecorino
+      uninstall_fake_pecorino
     end
   end
 
   def self.included(base)
     super
-    return if base.respond_to?(:use_test_pecorino!) # A superclass has it already, and may have made its choice
+    return if base.respond_to?(:use_fake_pecorino!) # A superclass has it already, and may have made its choice
 
     base.extend(ClassMethods)
     base.class_attribute :pecorino_test_adapter_enabled, instance_accessor: false, default: true
@@ -68,12 +68,12 @@ module Pecorino::TestHelper
       # as well, so an example group should only get one of the two.
       base.include(Pecorino::TestAssertions::RSpec)
       base.around do |example|
-        install_test_pecorino
+        install_fake_pecorino
         example.run
-        note = Pecorino::TestAssertions::FailureNote.for(@test_pecorino, example.exception.message) if example.exception && @test_pecorino
+        note = Pecorino::TestAssertions::FailureNote.for(@fake_pecorino, example.exception.message) if example.exception && @fake_pecorino
         example.metadata[:extra_failure_lines] = [*example.metadata[:extra_failure_lines], "", *note.lines(chomp: true)] if note
       ensure
-        uninstall_test_pecorino
+        uninstall_fake_pecorino
       end
     else
       base.include(Pecorino::TestAssertions::Minitest)
@@ -81,22 +81,22 @@ module Pecorino::TestHelper
     end
   end
 
-  private
-
-  # Returns the Pecorino used in this test, for controlling the time and removing throttles
+  # Returns the Pecorino used in this test, for filling throttles, finding out which ones get used and controlling the time
   #
   # @return [Pecorino::TestAdapter]
-  def test_pecorino # has to be private, since Minitest runs all public methods starting with "test_"
-    @test_pecorino || raise("There is no test_pecorino here, because this test uses the real one. Call use_test_pecorino! in the test class or context")
+  def fake_pecorino
+    @fake_pecorino || raise("There is no fake_pecorino here, because this test uses the real one. Call use_fake_pecorino! in the test class or context")
   end
 
-  def install_test_pecorino
-    @test_pecorino = Pecorino::TestAdapter.new if self.class.pecorino_test_adapter_enabled
-    @pecorino_test_slot = Pecorino::TestIsolation.start(@test_pecorino)
+  private
+
+  def install_fake_pecorino
+    @fake_pecorino = Pecorino::TestAdapter.new if self.class.pecorino_test_adapter_enabled
+    @pecorino_test_slot = Pecorino::TestIsolation.start(@fake_pecorino)
   end
 
-  def uninstall_test_pecorino
+  def uninstall_fake_pecorino
     Pecorino::TestIsolation.finish(@pecorino_test_slot) if @pecorino_test_slot
-    @pecorino_test_slot = @test_pecorino = nil
+    @pecorino_test_slot = @fake_pecorino = nil
   end
 end
