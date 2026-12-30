@@ -1,10 +1,12 @@
 # The databases for the tests, both for CI and for local use. Uses non-standard ports
-# so that it can run next to the databases you already have.
+# so that it can run next to the databases you already have. The data is disposable, so we do not
+# wait for the disk - the tests measure time, and a slow commit makes them fail.
 #
 #   docker compose up --wait && bundle exec rake
 services:
   postgres:
     image: postgres:${POSTGRES_VERSION:-18}
+    command: -c fsync=off -c synchronous_commit=off
     environment:
       POSTGRES_PASSWORD: postgres
     ports: ["127.0.0.1:25432:5432"]
@@ -14,6 +16,7 @@ services:
       retries: 60
   mysql:
     image: mysql:${MYSQL_VERSION:-8.4}
+    command: --innodb-flush-log-at-trx-commit=0 --skip-log-bin
     environment:
       MYSQL_ROOT_PASSWORD: root
     ports: ["127.0.0.1:23306:3306"]

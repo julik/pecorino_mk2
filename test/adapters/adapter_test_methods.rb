@@ -20,7 +20,7 @@ module AdapterTestMethods
 
   def test_state_returns_zero_for_nonexistent_bucket
     k = random_key
-    leak_rate = 2
+    leak_rate = 0.01
     capacity = 3
 
     level, is_full = adapter.state(key: k, capacity: capacity, leak_rate: leak_rate)
@@ -75,7 +75,7 @@ module AdapterTestMethods
 
   def test_bucket_lifecycle_with_negative_fillups
     k = random_key
-    leak_rate = 2
+    leak_rate = 0.01
     capacity = 1
 
     level, is_full = adapter.add_tokens(key: k, capacity: capacity, leak_rate: leak_rate, n_tokens: 1)
@@ -97,7 +97,7 @@ module AdapterTestMethods
 
   def test_bucket_add_tokens_conditionally_accepts_single_fillup_to_capacity
     k = random_key
-    leak_rate = 2
+    leak_rate = 0.01
     capacity = 1
 
     level, is_full, did_accept = adapter.add_tokens_conditionally(key: k, capacity: capacity, leak_rate: leak_rate, n_tokens: 1)
@@ -108,7 +108,7 @@ module AdapterTestMethods
 
   def test_bucket_add_tokens_conditionally_accepts_multiple_fillups_to_capacity
     k = random_key
-    leak_rate = 2
+    leak_rate = 0.01
     capacity = 1
 
     level, _, did_accept = adapter.add_tokens_conditionally(key: k, capacity: capacity, leak_rate: leak_rate, n_tokens: 0.5)
@@ -122,7 +122,7 @@ module AdapterTestMethods
 
   def test_bucket_lifecycle_rejects_single_fillup_above_capacity
     k = random_key
-    leak_rate = 2
+    leak_rate = 0.01
     capacity = 1
 
     level, is_full, did_accept = adapter.add_tokens_conditionally(key: k, capacity: capacity, leak_rate: leak_rate, n_tokens: 1.2)
@@ -133,7 +133,7 @@ module AdapterTestMethods
 
   def test_bucket_lifecycle_rejects_conditional_fillup_that_would_overflow
     k = random_key
-    leak_rate = 2
+    leak_rate = 0.01
     capacity = 1
 
     3.times do
