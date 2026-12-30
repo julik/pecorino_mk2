@@ -13,7 +13,7 @@
 - Add `Throttle#state`, and fix `CachedThrottle#state` raising a `NoMethodError` because of it missing
 - Add `Pecorino::TestHelper` for Minitest and RSpec. With Rails it is active by default, so the tests of your application now use throttles in memory which follow Rails time helpers and Timecop, but not leap seconds and corrections of the system clock. Call `use_real_pecorino!` in the test class to opt out.
 - Add `assert_throttle_incremented`, `assert_throttled`, their `refute_` counterparts and `assert_throttled_after` for Minitest, and matching matchers for RSpec
-- Add `test_pecorino.fill!` to have throttles refuse the next request, and `test_pecorino.throttles_touched` to find out which throttles something uses
+- Add `test_pecorino.fill!` to have throttles refuse requests until the test moves the time, and `test_pecorino.throttles_touched` to find out which throttles something uses
 - Add `assert_throttle_filled` and `fill_throttle` to check whether a throttle got full at some point, without having to freeze the time
 - Fail the assertions if their `key:` does not match any throttle used in the test, as there is likely a typo in it
 - Mention every `fill!` which had no effect when a test fails

@@ -249,13 +249,26 @@ end
 
 ### Preparing a throttle
 
-`test_pecorino.fill!` makes throttles refuse the next request. They do not have to exist yet, and you do not need to know the capacity - so there is no reason to stub anything or to send lots of requests just to get to a 429:
+`test_pecorino.fill!` makes throttles refuse requests, until your test moves the time. They do not have to exist yet, and you do not need to know the capacity - so there is no reason to stub anything or to send lots of requests just to get to a 429:
 
 ```ruby
 test_pecorino.fill!                             # any throttle
 test_pecorino.fill!(key: /\Alogin-account:/)    # just some of them
 test_pecorino.fill!(key: /\Alogin/, leaving: 1) # one more token fits
 ```
+
+This is where the test differs from production. An actual bucket starts to leak the moment it is full, so if your test is slow enough the next request gets let through. After `fill!` the bucket does not leak by itself for the rest of the test, no matter how long that takes or whether something gets added or refunded. Only moving the time drains it, and by as much as you have moved it:
+
+```ruby
+throttle = Pecorino::Throttle.new(key: "api", capacity: 10, over_time: 1.second)
+test_pecorino.fill!(key: "api")
+sleep 2
+throttle.able_to_accept? # => false, in production this would be true
+test_pecorino.travel!(1.second)
+throttle.able_to_accept? # => true
+```
+
+Code which waits for the throttle in a loop will therefore wait forever, unless your test makes its `sleep` move the time. All other buckets leak like they do in production.
 
 To block a throttle right away, or for a specific duration, use `Pecorino::Block.set!`
 
