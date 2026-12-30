@@ -93,6 +93,24 @@ module DatabaseAdapterTestMethods
     assert_in_delta Time.now + 60, adapter.blocked_until(key: key), 1
   end
 
+  def test_reservations_work_inside_an_open_transaction
+    options = {key: random_key, capacity: 2, leak_rate: 0.01}
+    throttle = Pecorino::Throttle.new(adapter: adapter, **options)
+    model_class.transaction do
+      throttle.reserve!
+      throttle.reserve!(&:cancel)
+    end
+    level, _ = adapter.state(**options)
+    assert_in_delta 1, level, 0.1
+
+    model_class.transaction do
+      throttle.reserve!
+      raise ActiveRecord::Rollback
+    end
+    level, _ = adapter.state(**options)
+    assert_in_delta 1, level, 0.1
+  end
+
   def test_fillups_work_inside_an_open_transaction
     key = random_key
     model_class.transaction do

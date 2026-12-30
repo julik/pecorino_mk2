@@ -754,6 +754,50 @@ SQL
     sig { params(n: Numeric).returns(State) }
     def request(n = 1); end
 
+    # Place tokens into the throttle right away, with the option to give them back once it turns out that the action should
+    # not count. This is useful if you only want to throttle _failed_ actions, such as invalid authentication attempts. Checking
+    # with `able_to_accept?` first and calling `request` after the failure would allow concurrent callers to slip through.
+    # 
+    # The tokens stay in the throttle unless the reservation gets cancelled, also if the block raises an exception.
+    # 
+    # If a block is given it receives the reservation, and does not get executed if the throttle is blocked. Without a block
+    # you need to check {Reservation#blocked?}.
+    # 
+    # _@param_ `n` — how many tokens to reserve. May be fractional, but not negative.
+    # 
+    # _@return_ — the reservation if no block is given. Otherwise the return value of the block,
+    # or `nil` if the call got throttled.
+    # 
+    # ```ruby
+    # t.reserve do |reservation|
+    #   user = authenticate(params)
+    #   reservation.cancel if user
+    # end
+    # ```
+    # 
+    # ```ruby
+    # reservation = t.reserve
+    # return render(:too_many_requests) if reservation.blocked?
+    # reservation.cancel if authenticate(params)
+    # ```
+    sig { params(n: Numeric).returns(T.nilable(T.any(Reservation, Object))) }
+    def reserve(n = 1); end
+
+    # Same as {#reserve}, but raises if the reservation is refused.
+    # 
+    # _@param_ `n` — how many tokens to reserve. May be fractional, but not negative.
+    # 
+    # _@return_ — the reservation if no block is given, otherwise the return value of the block
+    # 
+    # ```ruby
+    # t.reserve! do |reservation|
+    #   user = authenticate(params)
+    #   reservation.cancel if user
+    # end
+    # ```
+    sig { params(n: Numeric).returns(T.any(Reservation, Object)) }
+    def reserve!(n = 1); end
+
     # Fillup the throttle with 1 request and then perform the passed block. This is useful to perform actions which should
     # be rate-limited - alerts, calls to external services and the like. If the call is allowed to proceed,
     # the passed block will be executed. If the throttle is in the blocked state or if the call puts the throttle in
@@ -768,6 +812,20 @@ SQL
     # ```
     sig { params(blk: T.untyped).returns(Object) }
     def throttled(&blk); end
+
+    # sord omit - no YARD type given for "n", using untyped
+    # sord omit - no YARD return type given, using untyped
+    sig { params(n: T.untyped).returns(T.untyped) }
+    def fillup_or_block(n); end
+
+    # sord omit - no YARD type given for "n_tokens", using untyped
+    # sord omit - no YARD type given for "level_after_reserving", using untyped
+    # sord omit - no YARD type given for "reserved_at", using untyped
+    # sord omit - no YARD return type given, using untyped
+    # A bucket leaks from the bottom, and our tokens were on top of `level_after_reserving` at the time. What has leaked out
+    # is not ours to give back - we would be removing tokens which others have added since.
+    sig { params(n_tokens: T.untyped, level_after_reserving: T.untyped, reserved_at: T.untyped).returns(T.untyped) }
+    def give_back(n_tokens, level_after_reserving, reserved_at); end
 
     # The key for that throttle. Each key defines a unique throttle based on either a given name or
     # discriminators. If there is a component you want to key your throttle by, include it in the
@@ -789,6 +847,34 @@ SQL
 
       sig { returns(Time) }
       attr_reader :blocked_until
+    end
+
+    # Tokens which have been placed into the throttle, and which can be given back. Obtain one from {Throttle#reserve}
+    # or {Throttle#reserve!}
+    class Reservation
+      # _@param_ `state` — the state of the throttle after making the reservation
+      # 
+      # _@param_ `on_cancel` — gets called on the first `cancel`. Pass `nil` if no tokens have been placed.
+      sig { params(state: State, on_cancel: T.untyped).void }
+      def initialize(state, &on_cancel); end
+
+      # Tells whether the throttle has refused the reservation. No tokens are reserved in that case.
+      sig { returns(T::Boolean) }
+      def blocked?; end
+
+      # Gives the reserved tokens back to the throttle, except for those that have leaked out since. Does nothing if
+      # the reservation was refused or has already been cancelled. If the throttle got blocked in the meantime it stays blocked.
+      # 
+      # _@return_ — whether this call has cancelled the reservation
+      sig { returns(T::Boolean) }
+      def cancel; end
+
+      sig { returns(T::Boolean) }
+      def cancelled?; end
+
+      # The state of the throttle at the time the reservation was made
+      sig { returns(State) }
+      attr_reader :state
     end
 
     # {Pecorino::Throttle} will raise this exception from `request!`. The exception can be used
@@ -1054,6 +1140,23 @@ SQL
     # _@see_ `Pecorino::Throttle#throttled`
     sig { params(blk: T.untyped).returns(T.untyped) }
     def throttled(&blk); end
+
+    # sord omit - no YARD type given for "n", using untyped
+    # sord omit - no YARD return type given, using untyped
+    # Returns a refused reservation if there is a currently active block for that throttle in the cache. Otherwise forwards
+    # to underlying throttle.
+    # 
+    # _@see_ `Pecorino::Throttle#reserve`
+    sig { params(n: T.untyped).returns(T.untyped) }
+    def reserve(n = 1); end
+
+    # sord omit - no YARD type given for "n", using untyped
+    # sord omit - no YARD return type given, using untyped
+    # Raises if there is a currently active block for that throttle in the cache. Otherwise forwards to underlying throttle.
+    # 
+    # _@see_ `Pecorino::Throttle#reserve!`
+    sig { params(n: T.untyped).returns(T.untyped) }
+    def reserve!(n = 1); end
 
     # sord omit - no YARD return type given, using untyped
     # Returns the key of the throttle
