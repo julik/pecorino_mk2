@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
 require_relative "../test_helper"
-require_relative "database_adapter_test_methods"
+require_relative "server_database_test_methods"
 
 class PostgresAdapterTest < ActiveSupport::TestCase
-  include DatabaseAdapterTestMethods
+  include ServerDatabaseTestMethods
 
   def adapter_class
     Pecorino::Adapters::PostgresAdapter

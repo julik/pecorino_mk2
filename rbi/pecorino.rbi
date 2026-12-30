@@ -617,8 +617,16 @@ SQL
       BLOCKED_UNTIL_SQL = T.let(<<~SQL, T.untyped)
   SELECT blocked_until FROM pecorino_blocks WHERE key = :key AND blocked_until >= clock_timestamp()
 SQL
-      PRUNE_BLOCKS_SQL = T.let("DELETE FROM pecorino_blocks WHERE blocked_until < clock_timestamp()", T.untyped)
-      PRUNE_BUCKETS_SQL = T.let("DELETE FROM pecorino_leaky_buckets WHERE may_be_deleted_after < clock_timestamp()", T.untyped)
+      PRUNE_BLOCKS_SQL = T.let(<<~SQL, T.untyped)
+  DELETE FROM pecorino_blocks WHERE key = ANY(ARRAY(
+    SELECT key FROM pecorino_blocks WHERE blocked_until < clock_timestamp() LIMIT 1000 FOR UPDATE SKIP LOCKED
+  ))
+SQL
+      PRUNE_BUCKETS_SQL = T.let(<<~SQL, T.untyped)
+  DELETE FROM pecorino_leaky_buckets WHERE key = ANY(ARRAY(
+    SELECT key FROM pecorino_leaky_buckets WHERE may_be_deleted_after < clock_timestamp() LIMIT 1000 FOR UPDATE SKIP LOCKED
+  ))
+SQL
       SCHEMA_DIR = T.let(File.expand_path("../schema", __dir__), T.untyped)
       TRANSACTION_ISOLATION = T.let(:read_committed, T.untyped)
 
@@ -631,6 +639,11 @@ SQL
       # sord omit - no YARD return type given, using untyped
       sig { params(key: String).returns(T.untyped) }
       def blocked_until(key:); end
+
+      # sord omit - no YARD return type given, using untyped
+      # Rows which are locked are in use, so there is no point in waiting for them
+      sig { returns(T.untyped) }
+      def prune; end
     end
   end
 

@@ -55,8 +55,18 @@ class Pecorino::Adapters::PostgresAdapter < Pecorino::Adapters::DatabaseAdapter
     SELECT blocked_until FROM pecorino_blocks WHERE key = :key AND blocked_until >= clock_timestamp()
   SQL
 
-  PRUNE_BLOCKS_SQL = "DELETE FROM pecorino_blocks WHERE blocked_until < clock_timestamp()"
-  PRUNE_BUCKETS_SQL = "DELETE FROM pecorino_leaky_buckets WHERE may_be_deleted_after < clock_timestamp()"
+  # The ARRAY() makes sure the subquery runs just once, otherwise the planner is free to repeat it and ignore the LIMIT
+  PRUNE_BLOCKS_SQL = <<~SQL
+    DELETE FROM pecorino_blocks WHERE key = ANY(ARRAY(
+      SELECT key FROM pecorino_blocks WHERE blocked_until < clock_timestamp() LIMIT 1000 FOR UPDATE SKIP LOCKED
+    ))
+  SQL
+
+  PRUNE_BUCKETS_SQL = <<~SQL
+    DELETE FROM pecorino_leaky_buckets WHERE key = ANY(ARRAY(
+      SELECT key FROM pecorino_leaky_buckets WHERE may_be_deleted_after < clock_timestamp() LIMIT 1000 FOR UPDATE SKIP LOCKED
+    ))
+  SQL
 
   def set_block(key:, block_for:)
     raise ArgumentError, "block_for must be positive" unless block_for > 0
@@ -65,5 +75,15 @@ class Pecorino::Adapters::PostgresAdapter < Pecorino::Adapters::DatabaseAdapter
 
   def blocked_until(key:)
     with_connection { |c| c.select_value(sql(BLOCKED_UNTIL_SQL, key: key.to_s)) }
+  end
+
+  # Rows which are locked are in use, so there is no point in waiting for them
+  def prune
+    [PRUNE_BLOCKS_SQL, PRUNE_BUCKETS_SQL].each do |statement|
+      loop do
+        n_deleted = with_connection { |c| c.delete(statement) }
+        break if n_deleted.zero?
+      end
+    end
   end
 end
