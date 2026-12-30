@@ -65,6 +65,31 @@ class Pecorino::CachedThrottle
     yield
   end
 
+  # Returns a refused reservation if there is a currently active block for that throttle in the cache. Otherwise forwards
+  # to underlying throttle.
+  #
+  # @see Pecorino::Throttle#reserve
+  def reserve(n = 1)
+    blocked_state = read_cached_blocked_state
+    reservation = if blocked_state&.blocked?
+      Pecorino::Throttle::Reservation.new(blocked_state)
+    else
+      @throttle.reserve(n).tap { |fresh| write_cache_blocked_state(fresh.state) if fresh.blocked? }
+    end
+    return reservation unless block_given?
+
+    yield(reservation) unless reservation.blocked?
+  end
+
+  # Raises if there is a currently active block for that throttle in the cache. Otherwise forwards to underlying throttle.
+  #
+  # @see Pecorino::Throttle#reserve!
+  def reserve!(n = 1)
+    reservation = reserve(n)
+    raise Pecorino::Throttle::Throttled.new(@throttle, reservation.state) if reservation.blocked?
+    block_given? ? yield(reservation) : reservation
+  end
+
   # Returns the key of the throttle
   #
   # @see Pecorino::Throttle#key

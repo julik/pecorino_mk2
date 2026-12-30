@@ -97,4 +97,22 @@ class CachedThrottleTest < ActiveSupport::TestCase
 
     assert_nil cached_throttle.throttled { 345 }
   end
+
+  test "caches refused reservations until the block is lifted" do
+    store = ActiveSupport::Cache::MemoryStore.new
+    throttle = Pecorino::Throttle.new(key: Random.uuid, capacity: 1, over_time: 1000, block_for: 10, adapter: adapter)
+    cached_throttle = Pecorino::CachedThrottle.new(store, throttle)
+
+    assert_equal true, cached_throttle.reserve!(&:cancel)
+    assert_equal 123, cached_throttle.reserve { 123 }
+    assert_nil cached_throttle.reserve { flunk "Must not run" }
+
+    # Delete the method on the actual throttle as it should not be called anymore until the block is lifted
+    class << throttle
+      undef :reserve
+    end
+    assert_predicate cached_throttle.reserve, :blocked?
+    ex = assert_raises(Pecorino::Throttle::Throttled) { cached_throttle.reserve! }
+    assert_equal throttle, ex.throttle
+  end
 end

@@ -96,6 +96,26 @@ end
 
 This will not raise any exceptions. The `throttled` method performs **prefix throttling** to prevent multiple callers hitting the throttle at the same time, so it is guaranteed to be atomic.
 
+## Only throttling actions which fail
+
+Imagine you want to allow 30 invalid login attempts per hour from one IP, but any number of valid ones. If you throttle before checking the password, you will be blocking legitimate users. If you throttle after, an attacker can send many attempts at once and they will all get checked. For this there are [reservations](https://brandur.org/fragments/reservation-api): the tokens get added to the throttle immediately, and you give them back if the action turns out to be fine:
+
+```ruby
+throttle = Pecorino::Throttle.new(key: "invalid-logins-#{request.ip}", over_time: 1.hour, capacity: 30)
+throttle.reserve! do |reservation|
+  user = User.authenticate_by(login_params)
+  reservation.cancel if user
+end
+```
+
+`reserve!` raises `Throttled` just like `request!` does. There is also `reserve`, which does not raise and skips the block if the throttle is blocked. Without a block both return the reservation, and with `reserve` you then have to check `reservation.blocked?` yourself.
+
+If you do not cancel, the tokens stay - this includes the block raising an exception, or your process crashing. A few more things to know:
+
+* Tokens which have leaked out by the time you cancel are not given back.
+* Reservations being held do count towards the capacity. If they fill up the throttle it becomes blocked, and cancelling does not lift that block. Make sure the capacity exceeds the number of valid actions you expect to be in progress at the same time.
+* Do not reserve inside a database transaction which gets rolled back on failure, as this will remove the reserved tokens too. See [below](#a-note-on-database-transactions).
+
 ## Postfix topup of the throttle
 
 In addition to use case where you would want to trigger the throttle before performing an action, there are legitimate use cases where you actually want to use the throttle as a _meter_ instead, measuring the effect of an action which has already been permitted – and then only make it trigger on a subsequent action. This **postfix usage** is less secure, but it allows for a different sequencing of calls. Imagine you want to implement the popular [circuit breaker pattern](https://dzone.com/articles/introduction-to-the-circuit-breaker-pattern) where all your nodes are able to share the error rate information between them. Pecorino gives you all the tools to implement a binary state circuit breaker (open or closed) based on an error rate. Imagine you want to stop sending requests if the service you are calling raises `Timeout::Error` frequently. Then your call to the service could look like this:

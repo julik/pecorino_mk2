@@ -28,6 +28,25 @@ module ConcurrencyTestMethods
     assert_in_delta N_PROCESSES * N_FILLUPS, level, 0.1
   end
 
+  def test_concurrent_reservations_leave_only_those_not_cancelled
+    options = {key: random_key, capacity: 1000, leak_rate: 0.0001}
+    in_processes do |adapter|
+      throttle = Pecorino::Throttle.new(adapter: adapter, **options)
+      N_FILLUPS.times { |n| throttle.reserve! { |reservation| reservation.cancel if n.even? } }
+    end
+    level, _ = adapter.state(**options)
+    assert_in_delta N_PROCESSES * N_FILLUPS / 2, level, 0.1
+  end
+
+  def test_concurrent_reservations_do_not_exceed_capacity
+    options = {key: random_key, capacity: CAPACITY, leak_rate: 0.0001}
+    n_accepted = in_processes do |adapter|
+      throttle = Pecorino::Throttle.new(adapter: adapter, **options)
+      N_FILLUPS.times.count { !throttle.reserve.blocked? }
+    end
+    assert_equal CAPACITY, n_accepted.sum
+  end
+
   def in_processes
     # The MySQL drivers may close the sockets of others when they garbage collect a connection inherited from the parent
     ActiveRecord::Base.connection_handler.clear_all_connections!(:all)

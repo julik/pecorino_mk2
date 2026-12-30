@@ -25,6 +25,45 @@ class Pecorino::Throttle
     end
   end
 
+  # Tokens which have been placed into the throttle, and which can be given back. Obtain one from {Throttle#reserve}
+  # or {Throttle#reserve!}
+  class Reservation
+    # The state of the throttle at the time the reservation was made
+    #
+    # @return [State]
+    attr_reader :state
+
+    # @param state[State] the state of the throttle after making the reservation
+    # @param on_cancel[Proc, nil] gets called on the first `cancel`. Pass `nil` if no tokens have been placed.
+    def initialize(state, &on_cancel)
+      @state = state
+      @on_cancel = on_cancel
+    end
+
+    # Tells whether the throttle has refused the reservation. No tokens are reserved in that case.
+    #
+    # @return [Boolean]
+    def blocked?
+      @on_cancel.nil? && !cancelled?
+    end
+
+    # Gives the reserved tokens back to the throttle, except for those that have leaked out since. Does nothing if
+    # the reservation was refused or has already been cancelled. If the throttle got blocked in the meantime it stays blocked.
+    #
+    # @return [Boolean] whether this call has cancelled the reservation
+    def cancel
+      return false unless @on_cancel
+      @on_cancel.call
+      @on_cancel = nil
+      @cancelled = true
+    end
+
+    # @return [Boolean]
+    def cancelled?
+      !!@cancelled
+    end
+  end
+
   # {Pecorino::Throttle} will raise this exception from `request!`. The exception can be used
   # to do matching, for setting appropriate response headers, and for distinguishing between
   # multiple different throttles.
@@ -159,18 +198,62 @@ class Pecorino::Throttle
   # @param n [Numeric] how many tokens to place into the bucket or remove from the bucket. May be fractional or negative.
   # @return [State] the state of the throttle after the attempt to fill up the leaky bucket
   def request(n = 1)
-    existing_blocked_until = Pecorino::Block.blocked_until(key: @key, adapter: @adapter)
-    return State.new(existing_blocked_until.utc) if existing_blocked_until
+    state, _ = fillup_or_block(n)
+    state
+  end
 
-    # Topup the leaky bucket, and if the topup gets rejected - block the caller
-    fillup = @bucket.fillup_conditionally(n)
-    if fillup.accepted?
-      State.new(nil)
+  # Place tokens into the throttle right away, with the option to give them back once it turns out that the action should
+  # not count. This is useful if you only want to throttle _failed_ actions, such as invalid authentication attempts. Checking
+  # with `able_to_accept?` first and calling `request` after the failure would allow concurrent callers to slip through.
+  #
+  # The tokens stay in the throttle unless the reservation gets cancelled, also if the block raises an exception.
+  #
+  # If a block is given it receives the reservation, and does not get executed if the throttle is blocked. Without a block
+  # you need to check {Reservation#blocked?}.
+  #
+  # @example
+  #   t.reserve do |reservation|
+  #     user = authenticate(params)
+  #     reservation.cancel if user
+  #   end
+  # @example
+  #   reservation = t.reserve
+  #   return render(:too_many_requests) if reservation.blocked?
+  #   reservation.cancel if authenticate(params)
+  # @param n [Numeric] how many tokens to reserve. May be fractional, but not negative.
+  # @return [Reservation, Object, nil] the reservation if no block is given. Otherwise the return value of the block,
+  #   or `nil` if the call got throttled.
+  def reserve(n = 1)
+    raise ArgumentError, "Cannot reserve a negative number of tokens (#{n})" if n.negative?
+
+    state, fillup = fillup_or_block(n)
+    # Start counting after the call. If we count the time spent waiting for the database as leakage, cancelling will
+    # leave a bit of our tokens in the bucket, and that is enough to refuse a caller who should just fit
+    reserved_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    reservation = if fillup&.accepted?
+      Reservation.new(state) { give_back(n, fillup.level, reserved_at) }
     else
-      # and set the block if the fillup was rejected
-      fresh_blocked_until = Pecorino::Block.set!(key: @key, block_for: @block_for, adapter: @adapter)
-      State.new(fresh_blocked_until.utc)
+      Reservation.new(state)
     end
+    return reservation unless block_given?
+
+    yield(reservation) unless reservation.blocked?
+  end
+
+  # Same as {#reserve}, but raises if the reservation is refused.
+  #
+  # @example
+  #   t.reserve! do |reservation|
+  #     user = authenticate(params)
+  #     reservation.cancel if user
+  #   end
+  # @param n [Numeric] how many tokens to reserve. May be fractional, but not negative.
+  # @return [Reservation, Object] the reservation if no block is given, otherwise the return value of the block
+  # @raise [Throttled] if the throttle is blocked, or becomes blocked because of this call
+  def reserve!(n = 1)
+    reservation = reserve(n)
+    raise Throttled.new(self, reservation.state) if reservation.blocked?
+    block_given? ? yield(reservation) : reservation
   end
 
   # Fillup the throttle with 1 request and then perform the passed block. This is useful to perform actions which should
@@ -186,5 +269,28 @@ class Pecorino::Throttle
   def throttled(&blk)
     return if request(1).blocked?
     yield
+  end
+
+  private
+
+  def fillup_or_block(n)
+    existing_blocked_until = Pecorino::Block.blocked_until(key: @key, adapter: @adapter)
+    return [State.new(existing_blocked_until.utc), nil] if existing_blocked_until
+
+    # Topup the leaky bucket, and if the topup gets rejected - block the caller
+    fillup = @bucket.fillup_conditionally(n)
+    return [State.new(nil), fillup] if fillup.accepted?
+
+    # and set the block if the fillup was rejected
+    fresh_blocked_until = Pecorino::Block.set!(key: @key, block_for: @block_for, adapter: @adapter)
+    [State.new(fresh_blocked_until.utc), fillup]
+  end
+
+  # A bucket leaks from the bottom, and our tokens were on top of `level_after_reserving` at the time. What has leaked out
+  # is not ours to give back - we would be removing tokens which others have added since.
+  def give_back(n_tokens, level_after_reserving, reserved_at)
+    leaked = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - reserved_at) * @bucket.leak_rate
+    n_remaining = [n_tokens, level_after_reserving - leaked].min
+    @bucket.fillup(-n_remaining) if n_remaining.positive?
   end
 end

@@ -116,4 +116,75 @@ class ThrottleTest < ActiveSupport::TestCase
 
     assert_equal 1, counter
   end
+
+  test "reserve! keeps the tokens unless the reservation is cancelled" do
+    throttle = Pecorino::Throttle.new(key: Random.uuid, leak_rate: 0.001, capacity: 2, adapter: memory_adapter)
+
+    10.times { assert_equal :ok, throttle.reserve! { |reservation| reservation.cancel && :ok } }
+    2.times { throttle.reserve! { :failed } }
+
+    err = assert_raises(Pecorino::Throttle::Throttled) { throttle.reserve! { flunk "Must not run" } }
+    assert_equal throttle, err.throttle
+    assert_predicate err.state, :blocked?
+  end
+
+  test "cancelling gives all the tokens back even if the adapter was slow to reserve them" do
+    slow_adapter = Class.new(Pecorino::Adapters::MemoryAdapter) do
+      def add_tokens_conditionally(**)
+        sleep 0.05
+        super
+      end
+    end.new
+    throttle = Pecorino::Throttle.new(key: "slow", leak_rate: 10, capacity: 2, adapter: slow_adapter)
+    throttle.reserve!.cancel
+    level, _ = slow_adapter.state(key: "slow", leak_rate: 10, capacity: 2)
+    assert_equal 0, level
+  end
+
+  test "reserve! keeps the tokens if the block raises" do
+    throttle = Pecorino::Throttle.new(key: Random.uuid, leak_rate: 0.001, capacity: 1, adapter: memory_adapter)
+    assert_raises(RuntimeError) { throttle.reserve! { raise "Oops" } }
+    refute throttle.able_to_accept?
+  end
+
+  test "reserve does not raise and does not run the block if throttled" do
+    throttle = Pecorino::Throttle.new(key: Random.uuid, leak_rate: 0.001, capacity: 1, adapter: memory_adapter)
+    assert_equal :result, throttle.reserve { :result }
+    assert_nil throttle.reserve { flunk "Must not run" }
+
+    reservation = throttle.reserve
+    assert_predicate reservation, :blocked?
+    assert_predicate reservation.state, :blocked?
+    assert_equal false, reservation.cancel
+    assert_predicate reservation, :blocked?
+  end
+
+  test "a reservation can only be cancelled once" do
+    throttle = Pecorino::Throttle.new(key: Random.uuid, leak_rate: 0.001, capacity: 3, adapter: memory_adapter)
+    throttle.request!(2)
+    reservation = throttle.reserve!
+    refute throttle.able_to_accept?
+
+    refute_predicate reservation, :cancelled?
+    assert_equal true, reservation.cancel
+    assert_equal false, reservation.cancel
+    assert_predicate reservation, :cancelled?
+    refute_predicate reservation, :blocked?
+
+    assert throttle.able_to_accept?(1)
+    refute throttle.able_to_accept?(1.1)
+  end
+
+  test "cancelling does not lift a block" do
+    throttle = Pecorino::Throttle.new(key: Random.uuid, leak_rate: 0.001, capacity: 1, block_for: 30, adapter: memory_adapter)
+    reservation = throttle.reserve!
+    assert_predicate throttle.request, :blocked?
+    reservation.cancel
+    refute throttle.able_to_accept?
+  end
+
+  test "reserve refuses negative amounts" do
+    throttle = Pecorino::Throttle.new(key: Random.uuid, leak_rate: 1, capacity: 1, adapter: memory_adapter)
+    assert_raises(ArgumentError) { throttle.reserve(-1) }
+  end
 end

@@ -226,6 +226,26 @@ module AdapterTestMethods
     assert adapter.blocked_until(key: key)
   end
 
+  def test_cancelled_reservation_gives_back_the_tokens
+    options = {key: random_key, capacity: 10, leak_rate: 0.01, adapter: adapter}
+    throttle, bucket = Pecorino::Throttle.new(**options), Pecorino::LeakyBucket.new(**options)
+    throttle.request!(3)
+    reservation = throttle.reserve!(4)
+    assert_in_delta 7, bucket.state.level, LEVEL_DELTA
+    reservation.cancel
+    assert_in_delta 3, bucket.state.level, LEVEL_DELTA
+  end
+
+  def test_cancelled_reservation_does_not_give_back_leaked_tokens
+    options = {key: random_key, capacity: 100, leak_rate: 20, adapter: adapter}
+    throttle, bucket = Pecorino::Throttle.new(**options), Pecorino::LeakyBucket.new(**options)
+    reservation = throttle.reserve!(5)
+    sleep 0.4 # All 5 will have leaked out
+    level = bucket.fillup(50).level
+    reservation.cancel
+    assert_in_delta level, bucket.state.level, 3 # ...and not 45, which would be at the expense of the second fillup
+  end
+
   def test_set_block_sets_a_block
     key = random_key
     now = Time.now.utc

@@ -547,6 +547,48 @@ module Pecorino
     # ```
     def request: (?Numeric n) -> State
 
+    # Place tokens into the throttle right away, with the option to give them back once it turns out that the action should
+    # not count. This is useful if you only want to throttle _failed_ actions, such as invalid authentication attempts. Checking
+    # with `able_to_accept?` first and calling `request` after the failure would allow concurrent callers to slip through.
+    # 
+    # The tokens stay in the throttle unless the reservation gets cancelled, also if the block raises an exception.
+    # 
+    # If a block is given it receives the reservation, and does not get executed if the throttle is blocked. Without a block
+    # you need to check {Reservation#blocked?}.
+    # 
+    # _@param_ `n` — how many tokens to reserve. May be fractional, but not negative.
+    # 
+    # _@return_ — the reservation if no block is given. Otherwise the return value of the block,
+    # or `nil` if the call got throttled.
+    # 
+    # ```ruby
+    # t.reserve do |reservation|
+    #   user = authenticate(params)
+    #   reservation.cancel if user
+    # end
+    # ```
+    # 
+    # ```ruby
+    # reservation = t.reserve
+    # return render(:too_many_requests) if reservation.blocked?
+    # reservation.cancel if authenticate(params)
+    # ```
+    def reserve: (?Numeric n) -> (Reservation | Object)?
+
+    # Same as {#reserve}, but raises if the reservation is refused.
+    # 
+    # _@param_ `n` — how many tokens to reserve. May be fractional, but not negative.
+    # 
+    # _@return_ — the reservation if no block is given, otherwise the return value of the block
+    # 
+    # ```ruby
+    # t.reserve! do |reservation|
+    #   user = authenticate(params)
+    #   reservation.cancel if user
+    # end
+    # ```
+    def reserve!: (?Numeric n) -> (Reservation | Object)
+
     # Fillup the throttle with 1 request and then perform the passed block. This is useful to perform actions which should
     # be rate-limited - alerts, calls to external services and the like. If the call is allowed to proceed,
     # the passed block will be executed. If the throttle is in the blocked state or if the call puts the throttle in
@@ -560,6 +602,18 @@ module Pecorino
     # t.throttled { Slack.alert("Things are going wrong") }
     # ```
     def throttled: () -> Object
+
+    # sord omit - no YARD type given for "n", using untyped
+    # sord omit - no YARD return type given, using untyped
+    def fillup_or_block: (untyped n) -> untyped
+
+    # sord omit - no YARD type given for "n_tokens", using untyped
+    # sord omit - no YARD type given for "level_after_reserving", using untyped
+    # sord omit - no YARD type given for "reserved_at", using untyped
+    # sord omit - no YARD return type given, using untyped
+    # A bucket leaks from the bottom, and our tokens were on top of `level_after_reserving` at the time. What has leaked out
+    # is not ours to give back - we would be removing tokens which others have added since.
+    def give_back: (untyped n_tokens, untyped level_after_reserving, untyped reserved_at) -> untyped
 
     # The key for that throttle. Each key defines a unique throttle based on either a given name or
     # discriminators. If there is a component you want to key your throttle by, include it in the
@@ -577,6 +631,29 @@ module Pecorino
       def blocked?: () -> bool
 
       attr_reader blocked_until: Time
+    end
+
+    # Tokens which have been placed into the throttle, and which can be given back. Obtain one from {Throttle#reserve}
+    # or {Throttle#reserve!}
+    class Reservation
+      # _@param_ `state` — the state of the throttle after making the reservation
+      # 
+      # _@param_ `on_cancel` — gets called on the first `cancel`. Pass `nil` if no tokens have been placed.
+      def initialize: (State state) -> void
+
+      # Tells whether the throttle has refused the reservation. No tokens are reserved in that case.
+      def blocked?: () -> bool
+
+      # Gives the reserved tokens back to the throttle, except for those that have leaked out since. Does nothing if
+      # the reservation was refused or has already been cancelled. If the throttle got blocked in the meantime it stays blocked.
+      # 
+      # _@return_ — whether this call has cancelled the reservation
+      def cancel: () -> bool
+
+      def cancelled?: () -> bool
+
+      # The state of the throttle at the time the reservation was made
+      attr_reader state: State
     end
 
     # {Pecorino::Throttle} will raise this exception from `request!`. The exception can be used
@@ -818,6 +895,21 @@ module Pecorino
     # 
     # _@see_ `Pecorino::Throttle#throttled`
     def throttled: () -> untyped
+
+    # sord omit - no YARD type given for "n", using untyped
+    # sord omit - no YARD return type given, using untyped
+    # Returns a refused reservation if there is a currently active block for that throttle in the cache. Otherwise forwards
+    # to underlying throttle.
+    # 
+    # _@see_ `Pecorino::Throttle#reserve`
+    def reserve: (?untyped n) -> untyped
+
+    # sord omit - no YARD type given for "n", using untyped
+    # sord omit - no YARD return type given, using untyped
+    # Raises if there is a currently active block for that throttle in the cache. Otherwise forwards to underlying throttle.
+    # 
+    # _@see_ `Pecorino::Throttle#reserve!`
+    def reserve!: (?untyped n) -> untyped
 
     # sord omit - no YARD return type given, using untyped
     # Returns the key of the throttle
