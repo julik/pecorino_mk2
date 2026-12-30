@@ -2,18 +2,30 @@
 
 require_relative "adapters/base_adapter"
 
-# Keeps the throttles in memory, and allows the time to be controlled from tests. It uses `Time.now` and not the monotonic clock,
-# so it follows `travel_to` and `freeze_time` from Rails, Timecop and anything else which replaces `Time.now`. On top of that it has
-# its own controls, for when only the throttles should experience the passage of time.
+# Keeps the throttles in memory, and allows the time to be controlled from tests. It follows `travel_to` and `freeze_time` from Rails,
+# Timecop and anything else which replaces `Time.now`. On top of that it has its own controls, for when only the throttles should
+# experience the passage of time.
+#
+# When nothing replaces `Time.now` the wall clock is ignored, so leap seconds and NTP corrections do not affect your tests.
 #
 # You normally get it from `test_pecorino` in your tests, see {Pecorino::TestHelper}
 class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
+  SECOND = 1_000_000_000
+  CLOCK_RESOLUTION = 1_000 # On macOS, other platforms are more precise
+  CLOCK_SLACK = 10_000
+  MAX_CLOCK_READ_DURATION = 1_000_000
+  # Timecop and mocking libraries replace the singleton method, this one always gives us the actual clock
+  CLOCK_GETTIME = Process.instance_method(:clock_gettime)
+  private_constant :SECOND, :CLOCK_RESOLUTION, :CLOCK_SLACK, :MAX_CLOCK_READ_DURATION, :CLOCK_GETTIME
+
   def initialize
     @mutex = Mutex.new # System tests run the application in a separate thread
-    @offset = 0.0
+    @offset = 0
     @frozen_at = nil
     @buckets = {}
     @blocks = {}
+    @moved_by = @ahead_by = 0 # What the test has done to Time.now, and what that means for the throttles
+    follow_time
   end
 
   # Removes all leaky buckets and blocks
@@ -30,7 +42,7 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
   #
   # @return [void]
   def freeze_time!
-    @mutex.synchronize { @frozen_at ||= Time.now.to_f }
+    @mutex.synchronize { @frozen_at ||= follow_time }
   end
 
   # Makes the throttles follow `Time.now` again, including the time that has passed while they were frozen
@@ -45,13 +57,12 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
   # @param duration[#to_f] by how many seconds to move. Can be negative.
   # @return [void]
   def travel!(duration)
-    @mutex.synchronize { @offset += duration.to_f }
+    @mutex.synchronize { @offset += nanoseconds(duration) }
   end
 
   def state(key:, capacity:, leak_rate:)
     @mutex.synchronize do
-      level = level_after_leak(key, leak_rate, now)
-      [level, level >= capacity]
+      level_and_full(level_after_leak(key, leak_rate, now), capacity)
     end
   end
 
@@ -60,7 +71,7 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
       t = now
       level = (level_after_leak(key, leak_rate, t) + n_tokens).clamp(0.0, capacity.to_f)
       store_level(key, level, leak_rate, t)
-      [level, level >= capacity]
+      level_and_full(level, capacity)
     end
   end
 
@@ -69,23 +80,23 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
       t = now
       level_before = level_after_leak(key, leak_rate, t)
       level = [level_before + n_tokens, 0.0].max
-      return [level_before, level_before >= capacity, false] if level > capacity
+      return [*level_and_full(level_before, capacity), false] if tidy(level) > tidy(capacity)
 
       store_level(key, level, leak_rate, t)
-      [level, level >= capacity, true]
+      [*level_and_full(level, capacity), true]
     end
   end
 
   def set_block(key:, block_for:)
     raise ArgumentError, "block_for must be positive" unless block_for > 0
-    @mutex.synchronize { @blocks[key] = now + block_for.to_f }
+    @mutex.synchronize { @blocks[key.to_s] = now + nanoseconds(block_for) }
     Time.now + block_for.to_f
   end
 
   # The callers compare the result with `Time.now`, so it has to be relative to that and not to our own clock
   def blocked_until(key:)
-    remaining = @mutex.synchronize { @blocks[key] && @blocks[key] - now }
-    Time.now + remaining if remaining&.positive?
+    remaining = @mutex.synchronize { now.then { |t| @blocks.fetch(key.to_s, t) - t } }
+    Time.now + Rational(remaining, SECOND) if remaining.positive?
   end
 
   def prune
@@ -99,16 +110,101 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
   private
 
   def now
-    (@frozen_at || Time.now.to_f) + @offset
+    (@frozen_at || follow_time) + @offset
+  end
+
+  # Returns the monotonic time, moved by as much as `Time.now` has been moved in the test. Real changes of the wall clock affect
+  # both `Time.now` and CLOCK_REALTIME, so the difference between the two is what the test has done.
+  def follow_time
+    wall, real_before, real_after, monotonic = read_clocks
+    return @last_time if wall == @last_wall # Frozen, and has to stay so even if the real clock changes
+
+    was_frozen = @frozen
+    @frozen = frozen_at?(wall)
+    moved_by = (wall - real_after - CLOCK_SLACK)..(wall - real_before + CLOCK_SLACK)
+    if !@frozen && moved_by.cover?(0)
+      @moved_by = @ahead_by = 0
+      time = monotonic
+    elsif !@frozen && moved_by.cover?(@moved_by)
+      # Moved but still ticking, like with Timecop.travel. Measuring the difference anew every time would make our time jitter
+      time = monotonic + @ahead_by
+    else
+      moved_by = wall - ((real_before + real_after) / 2)
+      time = if was_frozen
+        # The new time is based on the frozen one, which knows nothing of what the real clock did in the meantime
+        @last_time + (wall - @last_wall)
+      else
+        restore_precision(wall, monotonic + @ahead_by + (moved_by - @moved_by))
+      end
+      @moved_by = moved_by
+      @ahead_by = time - monotonic
+    end
+
+    @last_wall = wall
+    @last_time = time
+  end
+
+  # Rails cuts off the fraction of the second, so freezing would send us back in time
+  def restore_precision(wall, time)
+    lost_precision = (wall % SECOND).zero? ? SECOND : (CLOCK_SLACK * 10)
+    (@last_time && (time...(time + lost_precision)).cover?(@last_time)) ? @last_time : time
+  end
+
+  def frozen_at?(wall)
+    started_at = read_clock(Process::CLOCK_MONOTONIC)
+    loop do
+      return false if wall_time != wall
+      return true if read_clock(Process::CLOCK_MONOTONIC) - started_at > CLOCK_RESOLUTION * 2
+    end
+  end
+
+  # The clock may get changed, or the thread suspended, in between the reads. The difference would then look like time travel.
+  def read_clocks
+    reading = nil
+    10.times do
+      monotonic_before = read_clock(Process::CLOCK_MONOTONIC)
+      real_before = read_clock(Process::CLOCK_REALTIME)
+      wall = wall_time
+      real_after = read_clock(Process::CLOCK_REALTIME)
+      monotonic_after = read_clock(Process::CLOCK_MONOTONIC)
+
+      reading = [wall, real_before, real_after, (monotonic_before + monotonic_after) / 2]
+      duration = monotonic_after - monotonic_before
+      break if duration < MAX_CLOCK_READ_DURATION && (real_after - real_before - duration).abs < CLOCK_SLACK
+    end
+    reading
+  end
+
+  def wall_time
+    time = Time.now
+    time.to_i * SECOND + time.nsec
+  end
+
+  def read_clock(clock_id)
+    CLOCK_GETTIME.bind_call(Process, clock_id, :nanosecond)
+  end
+
+  def nanoseconds(duration)
+    (duration.to_f * SECOND).round
   end
 
   def level_after_leak(key, leak_rate, t)
-    level, last_touched_at = @buckets.fetch(key) { return 0.0 }
-    elapsed = [t - last_touched_at, 0.0].max # Time may go backwards, and the bucket must not fill up from that
-    [level - (elapsed * leak_rate), 0.0].max
+    level, last_touched_at = @buckets.fetch(key.to_s) { return 0.0 }
+    elapsed = [t - last_touched_at, 0].max # Time may go backwards, and the bucket must not fill up from that
+    tidy([level - (elapsed.fdiv(SECOND) * leak_rate), 0.0].max)
   end
 
   def store_level(key, level, leak_rate, t)
-    @buckets[key] = [level, t, t + (level / leak_rate)]
+    @buckets[key.to_s] = [tidy(level), t, t + nanoseconds(level / leak_rate)]
+  end
+
+  def level_and_full(level, capacity)
+    full = tidy(level) >= tidy(capacity)
+    [full ? [level, capacity.to_f].max : tidy(level), full]
+  end
+
+  # 10 tokens leaking for exactly 60 seconds at 10/60 per second may leave 1e-15 of a token, which is enough to refuse a request
+  def tidy(level)
+    level.to_f.round(9)
   end
 end

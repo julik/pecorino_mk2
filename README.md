@@ -227,7 +227,14 @@ end
 * `test_pecorino.freeze_time!` stops the leaking, so that you do not have to account for how long the test takes. It takes precedence over Rails and Timecop until you call `unfreeze_time!`
 * `test_pecorino.clear!` removes all the leaky buckets and blocks
 
-`Time.now` does not change if you use these, so a `Throttle::State` you already hold - or have cached using a `CachedThrottle` - will not notice. Use Rails or Timecop for those. Also note that `freeze_time` and `travel_to` of Rails cut off the fractions of a second, so if you go to the exact moment a block ends you may arrive just before it does.
+`Time.now` does not change if you use these, so a `Throttle::State` you already hold will not notice. Use Rails or Timecop for those.
+
+Leap seconds, NTP corrections and other changes of the system clock do not affect the throttles in your tests. A few things we can't solve for you:
+
+* Tests take time and the buckets leak meanwhile, so a bucket which leaks quickly may accept more than its capacity. Freeze the time if you need exact numbers.
+* `travel` and `travel_to` of Rails cut off the fraction of the second. If you travel by exactly `block_for` you may arrive just before the block ends. Call `freeze_time` before the first request, or use `test_pecorino.travel!`, and it will be exact.
+* If the system clock changes after your test has replaced `Time.now`, but before anything has used Pecorino, that change looks the same as time travel.
+* `retry_after` and `blocked_until` are based on `Time.now`. If the system clock changes between getting a state and looking at it they will be off.
 
 To test with the actual adapter of your application call `use_real_pecorino!`. This applies to the entire test class or RSpec context and everything nested in it, where you can go back with `use_test_pecorino!`:
 

@@ -839,12 +839,20 @@ module Pecorino
     end
   end
 
-  # Keeps the throttles in memory, and allows the time to be controlled from tests. It uses `Time.now` and not the monotonic clock,
-  # so it follows `travel_to` and `freeze_time` from Rails, Timecop and anything else which replaces `Time.now`. On top of that it has
-  # its own controls, for when only the throttles should experience the passage of time.
+  # Keeps the throttles in memory, and allows the time to be controlled from tests. It follows `travel_to` and `freeze_time` from Rails,
+  # Timecop and anything else which replaces `Time.now`. On top of that it has its own controls, for when only the throttles should
+  # experience the passage of time.
+  # 
+  # When nothing replaces `Time.now` the wall clock is ignored, so leap seconds and NTP corrections do not affect your tests.
   # 
   # You normally get it from `test_pecorino` in your tests, see {Pecorino::TestHelper}
   class TestAdapter < Pecorino::Adapters::BaseAdapter
+    SECOND: untyped
+    CLOCK_RESOLUTION: untyped
+    CLOCK_SLACK: untyped
+    MAX_CLOCK_READ_DURATION: untyped
+    CLOCK_GETTIME: untyped
+
     def initialize: () -> void
 
     # Removes all leaky buckets and blocks
@@ -908,6 +916,35 @@ module Pecorino
     # sord omit - no YARD return type given, using untyped
     def now: () -> untyped
 
+    # sord omit - no YARD return type given, using untyped
+    # Returns the monotonic time, moved by as much as `Time.now` has been moved in the test. Real changes of the wall clock affect
+    # both `Time.now` and CLOCK_REALTIME, so the difference between the two is what the test has done.
+    def follow_time: () -> untyped
+
+    # sord omit - no YARD type given for "wall", using untyped
+    # sord omit - no YARD type given for "time", using untyped
+    # sord omit - no YARD return type given, using untyped
+    # Rails cuts off the fraction of the second, so freezing would send us back in time
+    def restore_precision: (untyped wall, untyped time) -> untyped
+
+    # sord omit - no YARD type given for "wall", using untyped
+    def frozen_at?: (untyped wall) -> bool
+
+    # sord omit - no YARD return type given, using untyped
+    # The clock may get changed, or the thread suspended, in between the reads. The difference would then look like time travel.
+    def read_clocks: () -> untyped
+
+    # sord omit - no YARD return type given, using untyped
+    def wall_time: () -> untyped
+
+    # sord omit - no YARD type given for "clock_id", using untyped
+    # sord omit - no YARD return type given, using untyped
+    def read_clock: (untyped clock_id) -> untyped
+
+    # sord omit - no YARD type given for "duration", using untyped
+    # sord omit - no YARD return type given, using untyped
+    def nanoseconds: (untyped duration) -> untyped
+
     # sord omit - no YARD type given for "key", using untyped
     # sord omit - no YARD type given for "leak_rate", using untyped
     # sord omit - no YARD type given for "t", using untyped
@@ -925,6 +962,16 @@ module Pecorino
                        untyped leak_rate,
                        untyped t
                      ) -> untyped
+
+    # sord omit - no YARD type given for "level", using untyped
+    # sord omit - no YARD type given for "capacity", using untyped
+    # sord omit - no YARD return type given, using untyped
+    def level_and_full: (untyped level, untyped capacity) -> untyped
+
+    # sord omit - no YARD type given for "level", using untyped
+    # sord omit - no YARD return type given, using untyped
+    # 10 tokens leaking for exactly 60 seconds at 10/60 per second may leave 1e-15 of a token, which is enough to refuse a request
+    def tidy: (untyped level) -> untyped
   end
 
   # The cached throttles can be used when you want to lift your throttle blocks into

@@ -1082,12 +1082,20 @@ SQL
     end
   end
 
-  # Keeps the throttles in memory, and allows the time to be controlled from tests. It uses `Time.now` and not the monotonic clock,
-  # so it follows `travel_to` and `freeze_time` from Rails, Timecop and anything else which replaces `Time.now`. On top of that it has
-  # its own controls, for when only the throttles should experience the passage of time.
+  # Keeps the throttles in memory, and allows the time to be controlled from tests. It follows `travel_to` and `freeze_time` from Rails,
+  # Timecop and anything else which replaces `Time.now`. On top of that it has its own controls, for when only the throttles should
+  # experience the passage of time.
+  # 
+  # When nothing replaces `Time.now` the wall clock is ignored, so leap seconds and NTP corrections do not affect your tests.
   # 
   # You normally get it from `test_pecorino` in your tests, see {Pecorino::TestHelper}
   class TestAdapter < Pecorino::Adapters::BaseAdapter
+    SECOND = T.let(1_000_000_000, T.untyped)
+    CLOCK_RESOLUTION = T.let(1_000, T.untyped)
+    CLOCK_SLACK = T.let(10_000, T.untyped)
+    MAX_CLOCK_READ_DURATION = T.let(1_000_000, T.untyped)
+    CLOCK_GETTIME = T.let(Process.instance_method(:clock_gettime), T.untyped)
+
     sig { void }
     def initialize; end
 
@@ -1167,6 +1175,42 @@ SQL
     sig { returns(T.untyped) }
     def now; end
 
+    # sord omit - no YARD return type given, using untyped
+    # Returns the monotonic time, moved by as much as `Time.now` has been moved in the test. Real changes of the wall clock affect
+    # both `Time.now` and CLOCK_REALTIME, so the difference between the two is what the test has done.
+    sig { returns(T.untyped) }
+    def follow_time; end
+
+    # sord omit - no YARD type given for "wall", using untyped
+    # sord omit - no YARD type given for "time", using untyped
+    # sord omit - no YARD return type given, using untyped
+    # Rails cuts off the fraction of the second, so freezing would send us back in time
+    sig { params(wall: T.untyped, time: T.untyped).returns(T.untyped) }
+    def restore_precision(wall, time); end
+
+    # sord omit - no YARD type given for "wall", using untyped
+    sig { params(wall: T.untyped).returns(T::Boolean) }
+    def frozen_at?(wall); end
+
+    # sord omit - no YARD return type given, using untyped
+    # The clock may get changed, or the thread suspended, in between the reads. The difference would then look like time travel.
+    sig { returns(T.untyped) }
+    def read_clocks; end
+
+    # sord omit - no YARD return type given, using untyped
+    sig { returns(T.untyped) }
+    def wall_time; end
+
+    # sord omit - no YARD type given for "clock_id", using untyped
+    # sord omit - no YARD return type given, using untyped
+    sig { params(clock_id: T.untyped).returns(T.untyped) }
+    def read_clock(clock_id); end
+
+    # sord omit - no YARD type given for "duration", using untyped
+    # sord omit - no YARD return type given, using untyped
+    sig { params(duration: T.untyped).returns(T.untyped) }
+    def nanoseconds(duration); end
+
     # sord omit - no YARD type given for "key", using untyped
     # sord omit - no YARD type given for "leak_rate", using untyped
     # sord omit - no YARD type given for "t", using untyped
@@ -1188,6 +1232,18 @@ SQL
       ).returns(T.untyped)
     end
     def store_level(key, level, leak_rate, t); end
+
+    # sord omit - no YARD type given for "level", using untyped
+    # sord omit - no YARD type given for "capacity", using untyped
+    # sord omit - no YARD return type given, using untyped
+    sig { params(level: T.untyped, capacity: T.untyped).returns(T.untyped) }
+    def level_and_full(level, capacity); end
+
+    # sord omit - no YARD type given for "level", using untyped
+    # sord omit - no YARD return type given, using untyped
+    # 10 tokens leaking for exactly 60 seconds at 10/60 per second may leave 1e-15 of a token, which is enough to refuse a request
+    sig { params(level: T.untyped).returns(T.untyped) }
+    def tidy(level); end
   end
 
   # The cached throttles can be used when you want to lift your throttle blocks into
