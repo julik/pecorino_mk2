@@ -2,6 +2,7 @@
 
 require_relative "test_helper"
 require "timecop"
+require "active_support/core_ext/integer/time"
 
 class TestThrottlesTest < ActiveSupport::TestCase
   include Pecorino::TestHelper
@@ -99,17 +100,115 @@ class TestThrottlesTest < ActiveSupport::TestCase
     assert_equal 0.0, Pecorino::LeakyBucket.new(key: "b", capacity: 3, leak_rate: 1).state.level
   end
 
-  test "the last fill! wins, and using the throttle does not bring back an earlier one" do
+  test "the last fill! or drain! wins" do
     test_pecorino.fill!
     test_pecorino.fill!(key: "a", leaving: 1)
-    refute refused?("a", over_time: 86400)
+    refute refused?("a")
+    assert refused?("a")
     assert refused?("b")
 
-    test_pecorino.travel!(86400)
-    4.times { refute refused?("a", over_time: 86400) }
-    test_pecorino.travel!(2 * 86400)
-    Pecorino.prune!
-    4.times { refute refused?("a", over_time: 86400) }
+    test_pecorino.drain!(key: "a")
+    4.times { refute refused?("a") }
+    assert refused?("a")
+    assert refused?("b")
+    assert refused?("c")
+    test_pecorino.drain!
+    refute refused?("a")
+    refute refused?("b")
+    refute refused?("new")
+  end
+
+  test "nothing but drain! opens a filled throttle" do
+    fast = Pecorino::LeakyBucket.new(key: "fast", capacity: 10, leak_rate: 1_000_000_000)
+    throttle = throttle("throttle", block_for: 1)
+    test_pecorino.fill!
+    [
+      -> {},
+      -> { travel 1.year },
+      -> { travel_back },
+      -> { Timecop.travel(Time.now + 1.year) },
+      -> { Timecop.return },
+      -> { test_pecorino.travel!(1.year) },
+      -> { test_pecorino.travel!(-2.years) },
+      -> { test_pecorino.freeze_time! },
+      -> { test_pecorino.unfreeze_time! },
+      -> { fast.fillup(1) && fast.fillup(-5) },
+      -> { throttle.request(-5) },
+      -> { Pecorino.prune! }
+    ].each_with_index do |action, i|
+      action.call
+      refute fast.able_to_accept?(1), "After #{i}"
+      refute_predicate fast.fillup_conditionally(0.001), :accepted?, "After #{i}"
+      assert_equal [10.0, true], [fast.state.level, fast.state.full?], "After #{i}"
+      refute throttle.able_to_accept?, "After #{i}"
+      assert_predicate throttle.request, :blocked?, "After #{i}"
+    end
+    test_pecorino.drain!
+    assert fast.able_to_accept?(10)
+    assert throttle.able_to_accept?(4)
+  end
+
+  test "the room left by fill! does not leak, and a refund gives back no more than that" do
+    bucket = Pecorino::LeakyBucket.new(key: "a", capacity: 10, leak_rate: 1_000_000_000)
+    accepted = ->(n) { bucket.fillup_conditionally(n).accepted? }
+    test_pecorino.fill!(key: "a", leaving: 2)
+    assert_equal 8, bucket.state.level
+    refute accepted.call(3)
+    assert_equal [true, true, false], [1, 1, 1].map(&accepted)
+    test_pecorino.travel!(1.year)
+    refute accepted.call(1)
+    bucket.fillup(-5)
+    assert_equal [true, false], [2, 1].map(&accepted)
+    assert_raises(ArgumentError) { test_pecorino.fill!(leaving: -1) }
+  end
+
+  test "fill! with refusals: opens after that many attempts" do
+    test_pecorino.fill!(refusals: 2)
+    assert_equal [true, true, false], 3.times.map { refused?("request") }
+    checked = throttle("able_to_accept?")
+    assert_equal [false, false, true], 3.times.map { checked.able_to_accept? }
+    bucket = Pecorino::LeakyBucket.new(key: "bucket", capacity: 3, leak_rate: 0.001)
+    assert_equal [false, false, true, true, true, false], 6.times.map { bucket.fillup_conditionally(1).accepted? }
+    cached = Pecorino::CachedThrottle.new(ActiveSupport::Cache::MemoryStore.new, throttle("cached"))
+    assert_equal [true, true, false], 3.times.map { cached.request.blocked? }
+
+    [0, -1, 1.5].each { |refusals| assert_raises(ArgumentError) { test_pecorino.fill!(refusals: refusals) } }
+  end
+
+  test "fill! with a block drains the throttle afterwards, also after an error" do
+    cached = Pecorino::CachedThrottle.new(ActiveSupport::Cache::MemoryStore.new, throttle("a"))
+    assert_equal true, test_pecorino.fill!(key: "a") { cached.request.blocked? }
+    refute_predicate cached.request, :blocked?
+    assert_raises(Pecorino::Throttle::Throttled) { test_pecorino.fill!(key: "a") { cached.request! } }
+    refute_predicate cached.request, :blocked?
+  end
+
+  test "drain! releases code which waits for the throttle in another thread" do
+    test_pecorino.fill!(key: "a")
+    refused, passed = Queue.new, Queue.new
+    waiting = Thread.new do
+      refused << true while refused?("a")
+      passed << true
+    end
+    3.times { refused.pop }
+    assert_empty passed
+    test_pecorino.drain!(key: "a")
+    assert passed.pop(timeout: 5)
+  ensure
+    waiting&.kill
+  end
+
+  test "handles can be filled and drained" do
+    log_in "jane"
+    touched = test_pecorino.throttles_touched
+    touched.fill!
+    assert_raises(Pecorino::Throttle::Throttled) { log_in "jane" }
+    touched.first.drain!
+    refute refused?("ip:127.0.0.1")
+    assert refused?("account:jane")
+    touched.drain!
+    log_in "jane"
+    assert_raises(ArgumentError) { (touched - touched).drain! }
   end
 
   test "works for leaky buckets without a throttle" do
@@ -196,93 +295,10 @@ class TestThrottlesTest < ActiveSupport::TestCase
     assert_raises(ArgumentError) { assert_throttle_filled(key: nil) }
   end
 
-  test "fill! leaks if the time gets moved by less than it was frozen for" do
-    freeze_time
-    test_pecorino.fill!(key: "a")
-    sleep 0.03
-    travel(0.02, with_usec: true)
-    assert_predicate Pecorino::LeakyBucket.new(key: "a", capacity: 4, leak_rate: 100).fillup_conditionally(1), :accepted?
-  end
-
-  test "a filled bucket does not leak by itself, whatever happens to it" do
-    {
-      "nothing" => ->(bucket) { test_pecorino.fill!(key: bucket) },
-      "refused" => ->(bucket) {
-        test_pecorino.fill!(key: bucket)
-        bucket.fillup_conditionally(1)
-      },
-      "last token" => ->(bucket) {
-        test_pecorino.fill!(key: bucket, leaving: 1)
-        bucket.fillup_conditionally(1)
-      },
-      "overflow" => ->(bucket) {
-        test_pecorino.fill!(key: bucket)
-        bucket.fillup(1)
-      },
-      "refund" => ->(bucket) {
-        test_pecorino.fill!(key: bucket)
-        bucket.fillup(-1)
-        bucket.fillup_conditionally(1)
-      },
-      "time" => ->(bucket) {
-        test_pecorino.fill!(key: bucket)
-        test_pecorino.travel!(0.01)
-        bucket.fillup_conditionally(1)
-      },
-      "used before" => ->(bucket) {
-        bucket.fillup(3)
-        test_pecorino.fill!(key: bucket)
-      }
-    }.each do |key, prepare|
-      bucket = Pecorino::LeakyBucket.new(key: key, capacity: 10, leak_rate: 100)
-      prepare.call(bucket)
-      sleep 0.03 # 3 tokens
-      refute bucket.able_to_accept?(1), key
-      refute_predicate bucket.fillup_conditionally(1), :accepted?, key
-    end
-  end
-
-  test "a filled throttle refuses until the test moves the time, even if the block has ended" do
-    throttle = Pecorino::Throttle.new(key: "a", capacity: 10, leak_rate: 100, block_for: 0.01)
-    test_pecorino.fill!(key: "a")
-    3.times do
-      refute throttle.able_to_accept?
-      assert_predicate throttle.request, :blocked?
-      sleep 0.015
-    end
-    test_pecorino.travel!(0.01)
-    refute_predicate throttle.request, :blocked?
-    sleep 0.015
-    assert_predicate throttle.request, :blocked?
-  end
-
-  test "a filled bucket leaks at least as much as the test has moved the time" do
-    [
-      ->(duration) { test_pecorino.travel!(duration) },
-      ->(duration) { travel(duration, with_usec: true) },
-      ->(duration) { Timecop.travel(Time.now + duration) },
-      ->(duration) { freeze_time(with_usec: true) || travel(duration, with_usec: true) }
-    ].each_with_index do |move, i|
-      bucket = Pecorino::LeakyBucket.new(key: "bucket #{i}", capacity: 10, leak_rate: 1)
-      test_pecorino.fill!(key: bucket)
-      sleep 0.002
-      move.call(2)
-      sleep 0.002
-      2.times { assert_predicate bucket.fillup_conditionally(1), :accepted?, bucket.key }
-      refute_predicate bucket.fillup_conditionally(1), :accepted?, bucket.key
-      travel_back
-      Timecop.return
-    end
-  end
-
   test "clear! forgets the fills" do
     test_pecorino.fill!
-    assert refused?("a", over_time: 0.004)
     test_pecorino.clear!
-    refute refused?("a", over_time: 0.004)
-    4.times { Pecorino::LeakyBucket.new(key: "a", capacity: 4, leak_rate: 1000).fillup(1) }
-    sleep 0.005
-    refute refused?("a", over_time: 0.004)
+    refute refused?("a")
   end
 
   test "assert_throttled_after checks for the exact limit" do
@@ -296,6 +312,14 @@ class TestThrottlesTest < ActiveSupport::TestCase
     assert_match(/but call 3 was let through as well.\n.*"d": accepted 1 token \(3 times\)/m, too_high)
     other = assert_raises(Minitest::Assertion) { assert_throttled_after(4, key: throttle("e")) { throttle("f").request } }.message
     assert_match(/throttle "e" .* but call 5 was let through/, other)
+  end
+
+  test "assert_throttled_after works if the application only asks whether the throttle is able to accept" do
+    login = ->(throttle) { throttle.request! if throttle.able_to_accept? }
+    assert_throttled_after(4) { login.call(throttle("a")) }
+    assert_raises(Minitest::Assertion) { assert_throttled_after(3) { login.call(throttle("b")) } }
+    bucket = Pecorino::LeakyBucket.new(key: "c", capacity: 4, leak_rate: 1)
+    assert_throttled_after(4) { bucket.fillup_conditionally(1) && bucket.state }
   end
 
   test "assert_throttled_after does not depend on the bucket leaking, and lets the time go on afterwards" do

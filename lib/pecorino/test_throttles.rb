@@ -22,14 +22,18 @@ class Pecorino::TestThrottles
     map(&:key)
   end
 
-  # Fills all of these throttles, so that they refuse the next request
-  #
-  # @param leaving[Numeric] how many tokens should still fit into each
-  # @return [void]
-  def fill!(leaving: 0)
+  # Makes all of these throttles refuse requests until they get drained, see {Pecorino::TestAdapter#fill!}
+  def fill!(**options, &block)
     raise ArgumentError, "There are no throttles to fill in this collection" if empty?
-    each { |throttle| throttle.fill!(leaving: leaving) }
-    nil
+    first.adapter.fill!(key: self, **options, &block)
+  end
+
+  # Makes all of these throttles accept requests again, see {Pecorino::TestAdapter#drain!}
+  #
+  # @return [void]
+  def drain!
+    raise ArgumentError, "There are no throttles to drain in this collection" if empty?
+    first.adapter.drain!(key: self)
   end
 
   # @return [Pecorino::TestThrottles] the throttles which are in both

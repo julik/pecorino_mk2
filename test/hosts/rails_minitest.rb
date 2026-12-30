@@ -40,9 +40,16 @@ class LoginTest < ActionDispatch::IntegrationTest
     test_pecorino.fill!(key: "login:127.0.0.1")
     post "/login", params: {password: "correct"}
     assert_response :too_many_requests
-    travel 1.hour + 1.second
+    test_pecorino.drain!
     post "/login", params: {password: "correct"}
     assert_response :ok
+  end
+
+  test "allows 5 attempts, and another one after a while" do
+    assert_throttled_after(5) { post "/login", params: {password: "wrong"} }
+    travel 30.minutes
+    post "/login", params: {password: "wrong"}
+    assert_response :unauthorized
   end
 end
 

@@ -7,6 +7,9 @@ class Pecorino::TestThrottle
   attr_reader :key
 
   # @api private
+  attr_reader :adapter
+
+  # @api private
   def initialize(adapter, key)
     @adapter = adapter
     @key = key
@@ -30,12 +33,16 @@ class Pecorino::TestThrottle
     @adapter.remaining_blocks.key?(key)
   end
 
-  # Fills the throttle, so that it refuses the next request
+  # Makes the throttle refuse requests until it gets drained, see {Pecorino::TestAdapter#fill!}
+  def fill!(**options, &block)
+    @adapter.fill!(key: self, **options, &block)
+  end
+
+  # Makes the throttle accept requests again, see {Pecorino::TestAdapter#drain!}
   #
-  # @param leaving[Numeric] how many tokens should still fit
   # @return [void]
-  def fill!(leaving: 0)
-    @adapter.fill!(key: self, leaving: leaving)
+  def drain!
+    @adapter.drain!(key: self)
   end
 
   # Throttles with the same key are the same throttle

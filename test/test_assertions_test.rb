@@ -149,7 +149,7 @@ class TestAssertionsTest < ActiveSupport::TestCase
       There was no throttle "login:127.0.0" during this test, so there is nothing to check. Is there a typo in the key?
       Did you mean "login:127.0.0.1"?
       Throttles used during this test:
-        "login:127.0.0.1": accepted 3 tokens (once); refused 1 token (once); found blocked 2 times - the capacity is 3
+        "login:127.0.0.1": accepted 3 tokens (once); refused 1 token (once); found blocked 2 times - the capacity is 3 - filled until `drain!`
         "bucket": accepted 2 tokens (once)
     MESSAGE
     assert_fails(/It refused 1 token \(once\) because there was no room/) { assert_throttle_incremented(key: throttle, requested: 1) }
@@ -202,19 +202,6 @@ class TestAssertionsTest < ActiveSupport::TestCase
     refute_any_throttles_incremented
     assert_predicate throttle("signup").request, :blocked?
     assert_throttled(key: "signup", block_for: 3600)
-  end
-
-  test "a filled throttle does not leak because the test is slow, but does when travelling" do
-    test_pecorino.fill!(key: "bucket")
-    sleep 0.01
-    assert_equal 1000, bucket(capacity: 1000, leak_rate: 100_000).state.level
-    test_pecorino.travel!(5)
-    assert_in_delta 5, bucket.state.level, 0.5
-
-    freeze_time
-    test_pecorino.fill!(key: "bucket")
-    travel(10)
-    assert_equal 0, bucket.state.level
   end
 
   test "clear! forgets the increments, also inside of a block" do

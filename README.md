@@ -235,40 +235,47 @@ class LoginTest < ActionDispatch::IntegrationTest
     refute_throttle_incremented(key: "login:127.0.0.1") { post "/login", params: {password: "correct"} }
   end
 
-  test "refuses further attempts for a while" do
+  test "refuses to log in once there were too many attempts" do
     test_pecorino.fill!(key: "login:127.0.0.1")
     post "/login", params: {password: "correct"}
     assert_response :too_many_requests
 
-    travel 30.minutes
+    test_pecorino.drain!
     post "/login", params: {password: "correct"}
     assert_response :ok
+  end
+
+  test "allows 5 attempts, and another one after a while" do
+    assert_throttled_after(5) { post "/login", params: {password: "wrong"} }
+    travel 30.minutes
+    post "/login", params: {password: "wrong"}
+    assert_response :unauthorized
   end
 end
 ```
 
 ### Preparing a throttle
 
-`test_pecorino.fill!` makes throttles refuse requests, until your test moves the time. They do not have to exist yet, and you do not need to know the capacity - so there is no reason to stub anything or to send lots of requests just to get to a 429:
+`test_pecorino.fill!` makes throttles refuse requests until you call `test_pecorino.drain!`. There is no bucket behind this, so nothing can leak out of it: a filled throttle stays filled no matter how long your test takes, whether you move the time, or whether tokens get refunded. The throttles do not have to exist yet, and you do not need to know the capacity - so there is no reason to stub anything or to send lots of requests just to get to a 429:
 
 ```ruby
 test_pecorino.fill!                             # any throttle
 test_pecorino.fill!(key: /\Alogin-account:/)    # just some of them
 test_pecorino.fill!(key: /\Alogin/, leaving: 1) # one more token fits
+test_pecorino.fill! { post "/login" }           # drained after the block
+test_pecorino.drain!                            # they accept requests again, also takes a key:
 ```
 
-This is where the test differs from production. An actual bucket starts to leak the moment it is full, so if your test is slow enough the next request gets let through. After `fill!` the bucket does not leak by itself for the rest of the test, no matter how long that takes or whether something gets added or refunded. Only moving the time drains it, and by as much as you have moved it:
+If your code tries again when it gets refused, let the throttle open after a number of refusals. There is no need to wait for anything:
 
 ```ruby
-throttle = Pecorino::Throttle.new(key: "api", capacity: 10, over_time: 1.second)
-test_pecorino.fill!(key: "api")
-sleep 2
-throttle.able_to_accept? # => false, in production this would be true
-test_pecorino.travel!(1.second)
-throttle.able_to_accept? # => true
+test_pecorino.fill!(key: "api", refusals: 2)
+assert_equal :delivered, deliver_with_retries # Succeeds with the 3rd attempt
 ```
 
-Code which waits for the throttle in a loop will therefore wait forever, unless your test makes its `sleep` move the time. All other buckets leak like they do in production.
+Your code should not actually sleep between the attempts in a test, so stub that. If it waits in another thread call `drain!` to let it through.
+
+To test how a throttle recovers over time do not use `fill!`. Use it up with `assert_throttled_after`, and then `travel`. A throttle which was not filled this way, or was drained, behaves like it does in production.
 
 To block a throttle right away, or for a specific duration, use `Pecorino::Block.set!`
 
@@ -288,7 +295,7 @@ log_in_as "bob"
 assert_response :ok
 ```
 
-This is always a collection, so if there should be just one use `sole`. It is `Enumerable` and has `&`, `-`, `|`, `keys` and `fill!`. The throttles in it have a `key`, `capacity`, `level`, `blocked?` and `fill!`, and they show what the throttle is like now. The `level` only leaks when your test moves the time, and not because the test takes time. Once you have moved the time compare it using `assert_in_delta`:
+This is always a collection, so if there should be just one use `sole`. It is `Enumerable` and has `&`, `-`, `|`, `keys`, `fill!` and `drain!`. The throttles in it have a `key`, `capacity`, `level`, `blocked?`, `fill!` and `drain!`, and they show what the throttle is like now. The `level` only leaks when your test moves the time, and not because the test takes time. Once you have moved the time compare it using `assert_in_delta`:
 
 ```ruby
 post "/refunded"
@@ -309,7 +316,7 @@ Do not check for `state.full?` or `fillup(1).full?` in your tests. A bucket star
 
 ### Assertions
 
-* `assert_throttled_after(5) { post "/login" }` checks that the block can be called 5 times, and gets refused the 6th time. The time stands still for the throttles during this, so it does not matter how slow your test is. If the refused call raises, the error gets rescued.
+* `assert_throttled_after(5) { post "/login" }` checks that the block can be called 5 times, and gets refused the 6th time. The time stands still for the throttles during this, so it does not matter how slow your test is. If the refused call raises, the error gets rescued. Finding the throttle full with `able_to_accept?` counts as getting refused, if nothing was added to it in the same call.
 * `assert_throttle_incremented(key:)` and `refute_throttle_incremented(key:)` check whether the throttle has accepted tokens in the block, or since the start of the test if there is no block. Requests which got refused do not count, tokens which have leaked out since do. A negative amount is not an increment, and does not undo one.
 * `refute_any_throttles_incremented` checks that there was no increment whatsoever.
 * `assert_throttle_filled(key:)` and `refute_throttle_filled(key:)` check whether the throttle got full at some point, no matter how much has leaked out since. How long your test takes makes no difference, only moving the time does.

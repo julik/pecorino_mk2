@@ -10,7 +10,7 @@ class Pecorino::TestAssertions::Usage
   end
 
   def lines
-    @events.group_by(&:key).map { |key, events| "  #{key.inspect}: #{summarize(events)}#{capacity(key, events)}" }
+    @events.group_by(&:key).map { |key, events| "  #{key.inspect}: #{summarize(events)}#{capacity(key, events)}#{filled(key, events)}" }
   end
 
   def self.format_calls(events)
@@ -47,5 +47,10 @@ class Pecorino::TestAssertions::Usage
 
   def capacity(key, events)
     " - the capacity is #{self.class.format_number(@adapter.capacity_of(key))}" if events.any? { |event| event.type == :refused }
+  end
+
+  # Somebody who expects it to open because of `travel` will wonder
+  def filled(key, events)
+    " - filled until `drain!`" if @adapter.filled?(key) && events.any? { |event| [:refused, :blocked].include?(event.type) }
   end
 end

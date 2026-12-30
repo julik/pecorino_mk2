@@ -20,11 +20,59 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
 
   # @api private
   Event = Struct.new(:number, :type, :key, :n_tokens, :barely, :level, :filled)
-  Fill = Struct.new(:number, :subject, :leaving, :travelled, :travelled_at_most)
-  # The `steady_level` only leaks when the test moves the time, and not because the test takes time. The actual `level` of a
-  # bucket which is `held` because of a `fill!` does the same, and its `time` is then the `travelled_at_most`.
-  Bucket = Struct.new(:number, :level, :time, :empty_at, :steady_level, :travelled, :held)
-  private_constant :Fill, :Bucket
+  # The `steady_level` only leaks when the test moves the time, and not because the test takes time
+  Bucket = Struct.new(:number, :level, :time, :empty_at, :steady_level, :travelled)
+  private_constant :Bucket
+
+  # What `fill!` and `drain!` have decided about the throttles. While it is closed there is no bucket involved, and so nothing can leak.
+  class Latch
+    attr_reader :number, :subject
+
+    def initialize(number, subject, leaving: 0, refusals: nil, open: false)
+      @number = number
+      @subject = subject
+      @leaving = leaving
+      @refusals = refusals
+      @open = open
+      @taken = Hash.new(0)
+      @refused = Hash.new(0)
+      @drained = {}
+    end
+
+    def fill?
+      !@open
+    end
+
+    def closed?(key)
+      fill? && !used_up?(key)
+    end
+
+    def used_up?(key)
+      !!@refusals && @refused[key] >= @refusals
+    end
+
+    # True just the first time it gets asked once the refusals are used up
+    def drain_once?(key)
+      used_up?(key) && !@drained[key] && @drained[key] = true
+    end
+
+    def limits_refusals?
+      !!@refusals
+    end
+
+    def room(key, capacity)
+      [[@leaving, capacity].min - @taken[key], 0].max
+    end
+
+    def take(key, n_tokens, capacity)
+      @taken[key] = (@taken[key] + n_tokens).clamp(0, [@leaving, capacity].min)
+    end
+
+    def refuse(key)
+      @refused[key] += 1
+    end
+  end
+  private_constant :Latch
 
   def initialize
     @mutex = Mutex.new # System tests run the application in a separate thread
@@ -32,15 +80,12 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
     @frozen_at = nil
     @buckets = {}
     @blocks = {}
-    @fills = []
+    @latches = []
     @limits = {} # Capacity and leak rate, since only the caller knows them
     @events = []
     @last_event_number = 0
     @moved_by = @ahead_by = 0 # What the test has done to Time.now, and what that means for the throttles
-    # How far the test has moved the time, without the time that has passed by itself. We only find out some time after it was moved,
-    # so this is a range. The assertions use the minimum. A bucket which is held uses the maximum, because travelling for as long as it
-    # takes to leak a token has to make room for that token.
-    @travelled = @travelled_at_most = 0
+    @travelled = 0 # How far the test has moved the time, without the time that has passed by itself
     follow_time
   end
 
@@ -51,30 +96,53 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
     @mutex.synchronize do
       @buckets.clear
       @blocks.clear
-      @fills.clear
+      @latches.clear
       @events.clear
       @cache_namespace = nil
     end
   end
 
-  # Fills throttles, so that they refuse requests. This also applies to throttles which only get used later on, so there is no need
-  # to know what they are.
-  #
-  # An actual bucket starts to leak right away, and would let the next request through if your test is slow enough. After `fill!` a
-  # bucket does not leak by itself until the end of the test, also if something gets added or refunded. Only moving the time drains it.
+  # Makes throttles refuse requests until you call `drain!`. Nothing else will make them accept a request: not the time your test takes,
+  # not moving the time, and not a refund. This also applies to throttles which only get used later on, so there is no need to know
+  # what they are.
   #
   # @example
   #   test_pecorino.fill!
   #   test_pecorino.fill!(key: /login/, leaving: 1)
+  #   test_pecorino.fill!(key: "api", refusals: 2) # The 3rd attempt succeeds
   # @param key[String, Regexp, Pecorino::Throttle, Pecorino::LeakyBucket, Pecorino::TestThrottle, Pecorino::TestThrottles, nil] which
   #   throttles to fill. If omitted it will be all of them.
   # @param leaving[Numeric] how many tokens should still fit
-  # @return [void]
-  def fill!(key: nil, leaving: 0)
+  # @param refusals[Integer, nil] drain a throttle once it has refused this many times. Finding it blocked or full counts as well.
+  # @yield if a block is given the throttles get drained at the end of it
+  # @return [Object] the return value of the block
+  def fill!(key: nil, leaving: 0, refusals: nil)
+    raise ArgumentError, "leaving: must not be negative" if leaving.negative?
+    raise ArgumentError, "refusals: must be a positive Integer" if refusals && !(refusals.is_a?(Integer) && refusals.positive?)
     subject = Pecorino::TestAssertions::Subject.new(self, key)
     @mutex.synchronize do
-      now # To notice if the time was moved
-      @fills << Fill.new(next_number, subject, leaving, travelled, travelled_at_most)
+      @latches << Latch.new(next_number, subject, leaving: leaving, refusals: refusals)
+      @cache_namespace = nil
+    end
+    return unless block_given?
+    begin
+      yield
+    ensure
+      drain!(key: key)
+    end
+  end
+
+  # Empties throttles and lifts their blocks, so that they accept requests again. From then on they behave like they do in production.
+  #
+  # @param key[String, Regexp, Pecorino::Throttle, Pecorino::LeakyBucket, Pecorino::TestThrottle, Pecorino::TestThrottles, nil] which
+  #   throttles to drain. If omitted it will be all of them.
+  # @return [void]
+  def drain!(key: nil)
+    subject = Pecorino::TestAssertions::Subject.new(self, key)
+    @mutex.synchronize do
+      @latches << Latch.new(next_number, subject, open: true)
+      (@buckets.keys | @blocks.keys).each { |used_key| empty(used_key) if subject.match?(used_key) }
+      @cache_namespace = nil
     end
     nil
   end
@@ -126,13 +194,28 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
 
   def state(key:, capacity:, leak_rate:)
     @mutex.synchronize do
-      record(:checked, key)
-      level_and_full(level_after_leak(key, capacity, leak_rate, now), capacity)
+      if (latch = latch_for(key))
+        @limits[key.to_s] = [capacity, leak_rate]
+        room = latch.room(key.to_s, capacity)
+        latch.refuse(key.to_s) if room.zero?
+        level_and_full(capacity - room, capacity)
+      else
+        level_and_full(level_after_leak(key, capacity, leak_rate, now), capacity)
+      end.tap { |_level, full| record(:checked, key).last.filled = full }
     end
   end
 
   def add_tokens(key:, capacity:, leak_rate:, n_tokens:)
     @mutex.synchronize do
+      if (latch = latch_for(key))
+        @limits[key.to_s] = [capacity, leak_rate]
+        room = latch.room(key.to_s, capacity)
+        latch.take(key.to_s, n_tokens, capacity)
+        record_fillup(key, n_tokens)
+        record(:overflowed, key) if tidy(n_tokens) > tidy(room)
+        next level_and_full(capacity - latch.room(key.to_s, capacity), capacity)
+      end
+
       t = now
       level = (level_after_leak(key, capacity, leak_rate, t) + n_tokens).clamp(0.0, capacity.to_f)
       steady_level = steady_level(key)
@@ -145,6 +228,20 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
 
   def add_tokens_conditionally(key:, capacity:, leak_rate:, n_tokens:)
     @mutex.synchronize do
+      if (latch = latch_for(key))
+        @limits[key.to_s] = [capacity, leak_rate]
+        room = latch.room(key.to_s, capacity)
+        accepted = !n_tokens.positive? || tidy(n_tokens) <= tidy(room)
+        if accepted
+          latch.take(key.to_s, n_tokens, capacity)
+          record_fillup(key, n_tokens)
+        else
+          latch.refuse(key.to_s)
+          record(:refused, key, n_tokens)
+        end
+        next [*level_and_full(capacity - latch.room(key.to_s, capacity), capacity), accepted]
+      end
+
       t = now
       level_before = level_after_leak(key, capacity, leak_rate, t)
       level = [level_before + n_tokens, 0.0].max
@@ -172,8 +269,10 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
   # The callers compare the result with `Time.now`, so it has to be relative to that and not to our own clock
   def blocked_until(key:)
     remaining = @mutex.synchronize do
+      latch = latch_for(key)
       t = now
       blocked_until, _ = @blocks.fetch(key.to_s, t)
+      latch&.refuse(key.to_s) if blocked_until > t
       (blocked_until - t).tap { |remaining| record(remaining.positive? ? :blocked : :checked, key, barely: remaining < SECOND && Time.now.nsec.zero?) }
     end
     Time.now + Rational(remaining, SECOND) if remaining.positive?
@@ -183,8 +282,7 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
     @mutex.synchronize do
       t = now
       @blocks.delete_if { |_key, (blocked_until, _set_at)| blocked_until < t }
-      # Without the bucket a `fill!` from before its last use would apply again
-      @buckets.delete_if { |key, bucket| bucket.empty_at < t && steady_level(key).zero? } if @fills.empty?
+      @buckets.delete_if { |key, bucket| bucket.empty_at < t && steady_level(key).zero? }
     end
   end
 
@@ -193,7 +291,11 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
   # @api private
   def cache_namespace
     # Test frameworks call `srand` with the same seed over and over, so the global generator would repeat itself
-    @mutex.synchronize { @cache_namespace ||= Random.new.seed.to_s(36) }
+    @mutex.synchronize do
+      # A refusal served from the cache could not be counted
+      @cache_namespace = nil if @latches.any?(&:limits_refusals?)
+      @cache_namespace ||= Random.new.seed.to_s(36)
+    end
   end
 
   # @api private
@@ -206,8 +308,13 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
   # @api private
   def unused_fills
     @mutex.synchronize do
-      @fills.reject { |fill| @events.any? { |event| event.number > fill.number && fill.subject.match?(event.key) } }.map(&:subject)
+      @latches.select(&:fill?).reject { |fill| @events.any? { |event| event.number > fill.number && fill.subject.match?(event.key) } }.map(&:subject)
     end
+  end
+
+  # @api private
+  def filled?(key)
+    @mutex.synchronize { !!closed_latch(key) }
   end
 
   # @api private
@@ -264,7 +371,7 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
   def record_fillup(key, n_tokens)
     return record(:checked, key, n_tokens) unless n_tokens.positive?
     event = record(:accepted, key, n_tokens).last
-    event.level = @buckets.fetch(key.to_s).steady_level
+    event.level = steady_level(key)
     event.filled = event.level >= tidy(@limits.fetch(key.to_s).first)
   end
 
@@ -285,10 +392,6 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
     @travelled + @offset
   end
 
-  def travelled_at_most
-    @travelled_at_most + @offset
-  end
-
   # Returns the monotonic time, moved by as much as `Time.now` has been moved in the test. Real changes of the wall clock affect
   # both `Time.now` and CLOCK_REALTIME, so the difference between the two is what the test has done.
   def follow_time
@@ -299,7 +402,7 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
     @frozen = frozen_at?(wall)
     moved_by = (wall - real_after - CLOCK_SLACK)..(wall - real_before + CLOCK_SLACK)
     if !@frozen && moved_by.cover?(0)
-      @moved_by = @ahead_by = @travelled = @travelled_at_most = 0
+      @moved_by = @ahead_by = @travelled = 0
       time = monotonic
     elsif !@frozen && moved_by.cover?(@moved_by)
       # Moved but still ticking, like with Timecop.travel. Measuring the difference anew every time would make our time jitter
@@ -309,14 +412,10 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
       time = if was_frozen
         # The new time is based on the frozen one, which knows nothing of what the real clock did in the meantime
         @travelled += wall - @last_wall
-        @travelled_at_most += wall - @last_wall
         @last_time + (wall - @last_wall)
       else
         jump = moved_by - @moved_by
-        unless (-lost_precision(wall)..CLOCK_SLACK).cover?(jump) # Just freezing the time is not travelling
-          @travelled += jump
-          @travelled_at_most += @last_wall ? wall - @last_wall : jump
-        end
+        @travelled += jump unless (-lost_precision(wall)..CLOCK_SLACK).cover?(jump) # Just freezing the time is not travelling
         restore_precision(wall, monotonic + @ahead_by + jump)
       end
       @moved_by = moved_by
@@ -377,21 +476,15 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
   def level_after_leak(key, capacity, leak_rate, t)
     @limits[key.to_s] = [capacity, leak_rate]
     bucket = @buckets[key.to_s]
-    if (fill = fill_for(key))
-      leak(capacity - fill.leaving, travelled_at_most - fill.travelled_at_most, leak_rate)
-    elsif bucket
-      leak(bucket.level, (bucket.held ? travelled_at_most : t) - bucket.time, leak_rate)
-    else
-      0.0
-    end
+    bucket ? leak(bucket.level, t - bucket.time, leak_rate) : 0.0
   end
 
-  # Needs the limits, so only call it after `level_after_leak`
+  # Needs the limits, so they have to be stored first
   def steady_level(key)
     capacity, leak_rate = @limits.fetch(key.to_s)
     bucket = @buckets[key.to_s]
-    if (fill = fill_for(key))
-      leak(capacity - fill.leaving, travelled - fill.travelled, leak_rate)
+    if (latch = closed_latch(key))
+      tidy(capacity - latch.room(key.to_s, capacity))
     elsif bucket
       leak(bucket.steady_level, travelled - bucket.travelled, leak_rate)
     else
@@ -399,15 +492,27 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
     end
   end
 
-  def held?(key)
-    !!(fill_for(key) || @buckets[key.to_s]&.held)
+  # To be used when the application uses the throttle. The block gets set after the last refusal was counted, so the throttle can only be
+  # drained once it gets used again.
+  def latch_for(key)
+    latch = last_latch(key)
+    empty(key) if latch&.drain_once?(key.to_s)
+    closed_latch(key)
   end
 
-  # The last `fill!` which applies, unless the throttle was used since
-  def fill_for(key)
-    fill = @fills.reverse_each.find { |candidate| candidate.subject.match?(key.to_s) }
-    bucket = @buckets[key.to_s]
-    fill unless fill && bucket && bucket.number > fill.number
+  def closed_latch(key)
+    latch = last_latch(key)
+    latch if latch&.closed?(key.to_s)
+  end
+
+  # The most recent `fill!` or `drain!` wins
+  def last_latch(key)
+    @latches.reverse_each.find { |latch| latch.subject.match?(key.to_s) }
+  end
+
+  def empty(key)
+    @buckets.delete(key.to_s)
+    @blocks.delete(key.to_s)
   end
 
   def leak(level, elapsed, leak_rate)
@@ -418,9 +523,7 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
   def store_level(key, level, leak_rate, t, steady_level)
     capacity, _ = @limits.fetch(key.to_s)
     steady_level = tidy(steady_level.clamp(0.0, capacity.to_f))
-    held = held?(key)
-    time = held ? travelled_at_most : t
-    @buckets[key.to_s] = Bucket.new(next_number, tidy(level), time, time + nanoseconds(level / leak_rate), steady_level, travelled, held)
+    @buckets[key.to_s] = Bucket.new(next_number, tidy(level), t, t + nanoseconds(level / leak_rate), steady_level, travelled)
   end
 
   def level_and_full(level, capacity)

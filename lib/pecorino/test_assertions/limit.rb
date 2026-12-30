@@ -36,7 +36,15 @@ class Pecorino::TestAssertions::Limit
   end
 
   def refused_after?(number)
-    @adapter.events(after: number).any? { |event| [:refused, :blocked].include?(event.type) && @subject.match?(event.key) }
+    @adapter.events(after: number).select { |event| @subject.match?(event.key) }.group_by(&:key).any? do |_key, events|
+      events.any? { |event| [:refused, :blocked].include?(event.type) } || found_full?(events)
+    end
+  end
+
+  # With `able_to_accept?` the application refuses the call by itself. The call which takes the last token may look at the state as well,
+  # but that one got accepted.
+  def found_full?(events)
+    events.any? { |event| event.type == :checked && event.filled } && events.none? { |event| event.type == :accepted }
   end
 
   def overflowed?
