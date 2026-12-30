@@ -12,6 +12,13 @@ module Pecorino
   autoload :Throttle, "pecorino/throttle"
   autoload :CachedThrottle, "pecorino/cached_throttle"
 
+  autoload :TestAdapter, "pecorino/test_adapter"
+  autoload :TestAssertions, "pecorino/test_assertions"
+  autoload :TestHelper, "pecorino/test_helper"
+  autoload :TestIsolation, "pecorino/test_isolation"
+  autoload :TestThrottle, "pecorino/test_throttle"
+  autoload :TestThrottles, "pecorino/test_throttles"
+
   module Adapters
     autoload :BaseAdapter, "pecorino/adapters/base_adapter"
     autoload :DatabaseAdapter, "pecorino/adapters/database_adapter"

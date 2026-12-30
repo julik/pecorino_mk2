@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "time" # for iso8601
+
 # Provides a throttle with a block based on the `LeakyBucket`. Once a bucket fills up,
 # a block will be installed and an exception will be raised. Once a block is set, no
 # checks will be done on the leaky bucket - any further requests will be refused until
@@ -99,10 +101,11 @@ class Pecorino::Throttle
   # @param key[String] the key for both the block record and the leaky bucket
   # @param block_for[Numeric] the number of seconds to block any further requests for. Defaults to time it takes
   #   the bucket to leak out to the level of 0
-  # @param adapter[Pecorino::Adapters::BaseAdapter] a compatible adapter
+  # @param adapter[Pecorino::Adapters::BaseAdapter] a compatible adapter. If omitted, the throttle uses whatever
+  #   `Pecorino.adapter` is at the time of the call.
   # @param leaky_bucket_options Options for {Pecorino::LeakyBucket.new}
   # @see Pecorino::LeakyBucket.new
-  def initialize(key:, block_for: nil, adapter: Pecorino.adapter, **leaky_bucket_options)
+  def initialize(key:, block_for: nil, adapter: nil, **leaky_bucket_options)
     @adapter = adapter
     leaky_bucket_options.delete(:adapter)
     @bucket = Pecorino::LeakyBucket.new(key: key, adapter: @adapter, **leaky_bucket_options)
@@ -119,7 +122,7 @@ class Pecorino::Throttle
   # @param n_tokens[Float]
   # @return [boolean]
   def able_to_accept?(n_tokens = 1)
-    @adapter.blocked_until(key: @key).nil? && @bucket.able_to_accept?(n_tokens)
+    adapter.blocked_until(key: @key).nil? && @bucket.able_to_accept?(n_tokens)
   end
 
   # Returns the current state of the throttle, without registering a request. Note that a throttle which is not blocked
@@ -127,7 +130,7 @@ class Pecorino::Throttle
   #
   # @return [State]
   def state
-    State.new(Pecorino::Block.blocked_until(key: @key, adapter: @adapter)&.utc)
+    State.new(Pecorino::Block.blocked_until(key: @key, adapter: adapter)&.utc)
   end
 
   # Register that a request is being performed. Will raise Throttled
@@ -167,7 +170,7 @@ class Pecorino::Throttle
   # @param n [Numeric] how many tokens to place into the bucket or remove from the bucket. May be fractional or negative.
   # @return [State] the state of the throttle after the attempt to fill up the leaky bucket
   def request(n = 1)
-    existing_blocked_until = Pecorino::Block.blocked_until(key: @key, adapter: @adapter)
+    existing_blocked_until = Pecorino::Block.blocked_until(key: @key, adapter: adapter)
     return State.new(existing_blocked_until.utc) if existing_blocked_until
 
     # Topup the leaky bucket, and if the topup gets rejected - block the caller
@@ -176,7 +179,7 @@ class Pecorino::Throttle
       State.new(nil)
     else
       # and set the block if the fillup was rejected
-      fresh_blocked_until = Pecorino::Block.set!(key: @key, block_for: @block_for, adapter: @adapter)
+      fresh_blocked_until = Pecorino::Block.set!(key: @key, block_for: @block_for, adapter: adapter)
       State.new(fresh_blocked_until.utc)
     end
   end
@@ -194,5 +197,16 @@ class Pecorino::Throttle
   def throttled(&blk)
     return if request(1).blocked?
     yield
+  end
+
+  # @api private
+  def cache_namespace
+    adapter.cache_namespace if adapter.respond_to?(:cache_namespace)
+  end
+
+  private
+
+  def adapter
+    @adapter || Pecorino.adapter
   end
 end

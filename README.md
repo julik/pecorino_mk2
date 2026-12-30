@@ -196,19 +196,213 @@ Pecorino.prune!
 
 ## Testing your application
 
-The Pecorino buckets and blocks are stateful. If you are not running tests with a transaction rollback, the rate limiters that got hit in a test case may interfere with other test cases you are running. Normally you will not notice this (if you are using the same database as the rest of your models), but we recommend adding this section to your global test case setup:
+In your tests Pecorino keeps the throttles in memory, and every test starts without any. With Rails this happens automatically, both with Minitest and with RSpec. If you do not use Rails, include the helper yourself:
 
 ```ruby
-setup do
-  # Delete all transient records
-  ActiveRecord::Base.connection_pool.with_connection do |connection|
-    connection.execute("TRUNCATE TABLE pecorino_blocks")
-    connection.execute("TRUNCATE TABLE pecorino_leaky_buckets")
+# Minitest
+class Minitest::Test
+  include Pecorino::TestHelper
+end
+
+# RSpec
+RSpec.configure do |config|
+  config.include Pecorino::TestHelper
+end
+```
+
+Imagine a login which only counts the invalid attempts:
+
+```ruby
+class LoginsController < ApplicationController
+  rescue_from(Pecorino::Throttle::Throttled) { head :too_many_requests }
+
+  def create
+    throttle = Pecorino::Throttle.new(key: "login:#{request.remote_ip}", capacity: 5, over_time: 1.hour)
+    return head(:too_many_requests) unless throttle.able_to_accept?
+    return head(:ok) if params[:password] == "correct"
+    throttle.request!
+    head :unauthorized
   end
 end
 ```
 
-If you are using Redis, you may want to ensure it gets truncated/reset for every test case - or that parallel test case runners [each use a separate Redis database.](https://redis.io/docs/latest/commands/select/)
+You can test it like this:
+
+```ruby
+class LoginTest < ActionDispatch::IntegrationTest
+  test "only counts invalid logins" do
+    assert_throttle_incremented(key: "login:127.0.0.1") { post "/login", params: {password: "wrong"} }
+    refute_throttle_incremented(key: "login:127.0.0.1") { post "/login", params: {password: "correct"} }
+  end
+
+  test "refuses to log in once there were too many attempts" do
+    fake_pecorino.fill!(key: "login:127.0.0.1")
+    post "/login", params: {password: "correct"}
+    assert_response :too_many_requests
+
+    fake_pecorino.drain!
+    post "/login", params: {password: "correct"}
+    assert_response :ok
+  end
+
+  test "allows 5 attempts, and another one after a while" do
+    assert_throttled_after(5) { post "/login", params: {password: "wrong"} }
+    travel 30.minutes
+    post "/login", params: {password: "wrong"}
+    assert_response :unauthorized
+  end
+end
+```
+
+### Preparing a throttle
+
+`fake_pecorino.fill!` makes throttles refuse requests until you call `fake_pecorino.drain!`. There is no bucket behind this, so nothing can leak out of it: a filled throttle stays filled no matter how long your test takes, whether you move the time, or whether tokens get refunded. The throttles do not have to exist yet, and you do not need to know the capacity - so there is no reason to stub anything or to send lots of requests just to get to a 429:
+
+```ruby
+fake_pecorino.fill!                             # any throttle
+fake_pecorino.fill!(key: /\Alogin-account:/)    # just some of them
+fake_pecorino.fill!(key: /\Alogin/, leaving: 1) # one more token fits
+fake_pecorino.fill! { post "/login" }           # drained after the block
+fake_pecorino.drain!                            # they accept requests again, also takes a key:
+```
+
+If your code tries again when it gets refused, let the throttle open after a number of refusals. There is no need to wait for anything:
+
+```ruby
+fake_pecorino.fill!(key: "api", refusals: 2)
+assert_equal :delivered, deliver_with_retries # Succeeds with the 3rd attempt
+```
+
+Every time your code finds the throttle blocked or full counts as a refusal, also if it only looks at the `state` of a bucket. If it does that in between the attempts call `drain!` from the stubbed `sleep` instead.
+
+Your code should not actually sleep between the attempts in a test, so stub that. If it waits in another thread call `drain!` to let it through.
+
+To test how a throttle recovers over time do not use `fill!`. Use it up with `assert_throttled_after`, and then `travel`. A throttle which was not filled this way, or was drained, behaves like it does in production.
+
+To block a throttle right away, or for a specific duration, use `Pecorino::Block.set!`
+
+### Finding out which throttles get used
+
+If you would rather not repeat the keys in your tests ask for the throttles which something has touched. You can compare them, and fill them:
+
+```ruby
+janes = fake_pecorino.throttles_touched { log_in_as "jane" }
+bobs = fake_pecorino.throttles_touched { log_in_as "bob" }
+assert_equal ["login-ip:127.0.0.1"], (janes & bobs).keys # They only share the throttle for the IP
+
+(janes - bobs).fill!
+log_in_as "jane"
+assert_response :too_many_requests
+log_in_as "bob"
+assert_response :ok
+```
+
+This is always a collection, so if there should be just one use `sole`. It is `Enumerable` and has `&`, `-`, `|`, `keys`, `fill!` and `drain!`. The throttles in it have a `key`, `capacity`, `level`, `blocked?`, `fill!` and `drain!`, and they show what the throttle is like now. The `level` only leaks when your test moves the time, and not because the test takes time. Once you have moved the time compare it using `assert_in_delta`:
+
+```ruby
+post "/refunded"
+assert_equal 0, fake_pecorino.throttles_touched(key: /\Abudget:/).sole.level
+```
+
+Throttles which only got checked using `able_to_accept?` are included. A request which got refused by the first throttle never gets to the second one, so use a request that succeeds.
+
+### Leaky buckets
+
+All of this works for a `LeakyBucket` without a `Throttle` as well, and `assert_throttled_after` works with `fillup_conditionally`. There is no block though, so `assert_throttled` does not apply. Check whether the bucket got filled instead:
+
+```ruby
+assert_throttle_filled(key: "uploads") { 5.times { upload(file) } }
+```
+
+Do not check for `state.full?` or `fillup(1).full?` in your tests. A bucket starts to leak right away, so even 5 consecutive calls of `fillup(1)` do not add up to 5.
+
+### Assertions
+
+* `assert_throttled_after(5) { post "/login" }` checks that the block can be called 5 times, and gets refused the 6th time. The time stands still for the throttles during this, so it does not matter how slow your test is. If the refused call raises, the error gets rescued. Finding the throttle full with `able_to_accept?` counts as getting refused, if nothing was added to it in the same call.
+* `assert_throttle_incremented(key:)` and `refute_throttle_incremented(key:)` check whether the throttle has accepted tokens in the block, or since the start of the test if there is no block. Requests which got refused do not count, tokens which have leaked out since do. A negative amount is not an increment, and does not undo one.
+* `refute_any_throttles_incremented` checks that there was no increment whatsoever.
+* `assert_throttle_filled(key:)` and `refute_throttle_filled(key:)` check whether the throttle got full at some point, no matter how much has leaked out since. How long your test takes makes no difference, only moving the time does.
+* `assert_throttled(key:, block_for:)` and `refute_throttled(key:)` check whether there is a block in effect right now. `block_for:` is how much longer it has to last, within a second. Note that `able_to_accept?` does not set a block, `request` and `request!` do.
+
+The `key:` can be a String, a Regexp, the throttle itself or a collection from `throttles_touched` - where all of the throttles have to match. If you use a String or a Regexp it has to match a throttle which was used at some point in the test, inside or outside of the block. Otherwise a typo in the key would make every `refute_` succeed. To check that something does not use a throttle at all, look at `throttles_touched`. If your calls cost more than one token use `requested:`, and to check the exact number of calls there is `times:`
+
+```ruby
+assert_throttle_incremented(key: "wallet", requested: 20) { wallet.withdraw(20) }
+assert_throttle_incremented(key: "wallet", requested: 20, times: 2) { 2.times { wallet.withdraw(20) } }
+```
+
+This is the amount a single call has asked for, so two calls with 10 tokens are not a match for `requested: 20`. A `LeakyBucket#fillup` which overflows the bucket counts with the amount requested, also if the bucket was full already.
+
+With RSpec you get matchers instead:
+
+```ruby
+expect { post "/login" }.to increment_throttle("login:127.0.0.1")
+expect { wallet.withdraw(20) }.to increment_throttle("wallet").requesting(20).once
+expect { get "/" }.not_to increment_any_throttles
+expect { 5.times { upload(file) } }.to fill_throttle("uploads")
+expect("login:127.0.0.1").to be_throttled.for(1.hour)
+expect { post "/login" }.to be_throttled_after(5)
+```
+
+If an assertion fails the message will tell you what happened instead:
+
+```
+Expected throttle "login:127.0.0.1" to be incremented in the block, but it was not.
+It was found to be blocked once, and nothing gets added while it is.
+Throttles used in the block:
+  "login:127.0.0.1": found blocked once
+```
+
+If a test fails for another reason, but some throttle has refused a request during the test, this gets added to the failure:
+
+```
+Expected response to be a <2XX: success>, but was a <429: Too Many Requests>
+
+Pecorino has refused requests during this test:
+  "login:127.0.0.1": accepted 1 token (5 times); refused 1 token (once) - the capacity is 5
+```
+
+A `fill!` for a throttle which was not used afterwards does not fail the test by itself, but if the test fails it gets mentioned as well:
+
+```
+Expected response to be a <429: too_many_requests>, but was a <200: OK>
+
+`fill!` had no effect on throttle "lgoin:127.0.0.1", as nothing has used it since. Did you mean "login:127.0.0.1"?
+Throttles used during this test:
+  "login:127.0.0.1": accepted 1 token (once)
+```
+
+The assertions do not work for throttles with an explicit `adapter:`, as those will keep using it.
+
+### Controlling the time
+
+The throttles follow `travel_to`, `travel` and `freeze_time` from Rails and `Timecop`. There are also a few controls which only affect the throttles, and not `Time.now`:
+
+* `fake_pecorino.travel!(duration)` moves the time, also backwards with a negative duration
+* `fake_pecorino.freeze_time!` stops the time. It takes precedence over Rails and Timecop until you call `unfreeze_time!`
+* `fake_pecorino.clear!` removes all the leaky buckets and blocks, and makes the assertions start from scratch
+
+Leap seconds, NTP corrections and other changes of the system clock do not affect the throttles in your tests. A few things we can't solve for you:
+
+* Tests take time and the buckets leak meanwhile, so a bucket which leaks quickly may accept more than its capacity. If your test goes right up to the limit freeze the time first, or use `fill!` or `assert_throttled_after`.
+* `travel` and `travel_to` of Rails cut off the fraction of the second. If you travel by exactly `block_for` you may arrive just before the block ends. Buckets will also leak for up to a second less than you expect. Use `travel(duration, with_usec: true)` or `fake_pecorino.travel!`, and it will be exact.
+* If the system clock changes after your test has replaced `Time.now`, but before anything has used Pecorino, that change looks the same as time travel.
+* `retry_after` and `blocked_until` are based on `Time.now`. If that changes between getting a `Throttle::State` and looking at it they will be off, and `fake_pecorino.travel!` has no effect on a `State` you already hold.
+* You can run tests in parallel threads, and each of them will have its own throttles. This also works in threads started by the test. But if the tests share a server or a thread pool we can't tell which of them a request belongs to, and will raise. Rails and Timecop also change `Time.now` for all of the threads, so use `fake_pecorino.travel!` there.
+
+### Using the actual adapter
+
+To test with the adapter of your application call `use_real_pecorino!`. `fake_pecorino` and the assertions are then not available. This applies to the entire test class or RSpec context and everything nested in it, where you can go back with `use_fake_pecorino!`:
+
+```ruby
+class WalletWithdrawalTest < ActiveSupport::TestCase
+  use_real_pecorino!
+end
+```
+
+Once the test ends `Pecorino.adapter` will be the same as before, also if your test has assigned another one.
+
+With the actual adapter you are responsible for cleaning up. If your tests run in a transaction the database will do it for you, otherwise truncate the `pecorino_blocks` and `pecorino_leaky_buckets` tables. If you use Redis, make sure parallel test runners [each use a separate Redis database.](https://redis.io/docs/latest/commands/select/)
 
 ## Using cached throttles
 

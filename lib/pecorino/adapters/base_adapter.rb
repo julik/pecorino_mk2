@@ -53,6 +53,12 @@ class Pecorino::Adapters::BaseAdapter
   def blocked_until(key:)
   end
 
+  # Gets added to the keys {Pecorino::CachedThrottle} uses for its cache. The adapter can change it to make sure
+  # that blocks cached earlier are not used anymore.
+  # @return [String, nil]
+  def cache_namespace
+  end
+
   # Deletes leaky buckets which have an expiry value prior to now and throttle blocks which have
   # now lapsed
   # @return [void]

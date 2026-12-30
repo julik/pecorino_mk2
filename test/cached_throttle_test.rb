@@ -1,8 +1,11 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require "active_support/testing/time_helpers"
 
 class CachedThrottleTest < ActiveSupport::TestCase
+  include ActiveSupport::Testing::TimeHelpers
+
   def adapter
     @adapter ||= Pecorino::Adapters::MemoryAdapter.new
   end
@@ -114,5 +117,30 @@ class CachedThrottleTest < ActiveSupport::TestCase
     end
 
     assert_nil cached_throttle.throttled { 345 }
+  end
+
+  test "removes the block from the cache once it is lifted" do
+    [ActiveSupport::Cache::MemoryStore.new, ActiveSupport::Cache::MemoryStore.new(expires_in: 1.week)].each do |store|
+      throttle = Pecorino::Throttle.new(key: Random.uuid, capacity: 1, over_time: 1, block_for: 10, adapter: adapter)
+      cached_throttle = Pecorino::CachedThrottle.new(store, throttle)
+      2.times { cached_throttle.request }
+
+      cache_key = "pecorino-cached-throttle-state-#{throttle.key}"
+      travel(8) { assert store.exist?(cache_key) }
+      travel(11) { refute store.exist?(cache_key) }
+    end
+  end
+
+  test "does not cache a block which has already been lifted" do
+    raise_before = ActiveSupport::Cache::Store.raise_on_invalid_cache_expiration_time
+    ActiveSupport::Cache::Store.raise_on_invalid_cache_expiration_time = true # Default for new Rails applications
+    store = ActiveSupport::Cache::MemoryStore.new
+    throttle = Pecorino::Throttle.new(key: Random.uuid, capacity: 1, over_time: 1, adapter: adapter)
+    throttle.define_singleton_method(:request) { |_n| Pecorino::Throttle::State.new(Time.now - 1) }
+
+    refute_predicate Pecorino::CachedThrottle.new(store, throttle).request, :blocked?
+    refute store.exist?("pecorino-cached-throttle-state-#{throttle.key}")
+  ensure
+    ActiveSupport::Cache::Store.raise_on_invalid_cache_expiration_time = raise_before
   end
 end
