@@ -39,15 +39,15 @@ class TestHelperTest < ActiveSupport::TestCase
   end
 
   test "works in a Rails application with Minitest" do
-    assert_host_passes(/5 runs, .* 0 failures, 0 errors, 0 skips/, "ruby", "rails_minitest.rb")
+    assert_host_passes(/7 runs, .* 0 failures, 0 errors, 0 skips/, "ruby", "rails_minitest.rb")
   end
 
   test "works in a Rails application with RSpec" do
-    assert_host_passes(/9 examples, 0 failures/, "rspec", "rails_rspec.rb")
+    assert_host_passes(/13 examples, 0 failures/, "rspec", "rails_rspec.rb")
   end
 
   test "works with RSpec and without Rails" do
-    assert_host_passes(/7 examples, 0 failures/, "rspec", "plain_rspec.rb")
+    assert_host_passes(/11 examples, 0 failures/, "rspec", "plain_rspec.rb")
   end
 
   def assert_host_passes(expected_output, executable, filename)

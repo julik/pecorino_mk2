@@ -199,6 +199,11 @@ class Pecorino::Throttle
     yield
   end
 
+  # @api private
+  def cache_namespace
+    adapter.cache_namespace if adapter.respond_to?(:cache_namespace)
+  end
+
   private
 
   def adapter

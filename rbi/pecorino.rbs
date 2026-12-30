@@ -109,6 +109,10 @@ module Pecorino
       # _@param_ `key` — the key of the block
       def blocked_until: (key: String) -> untyped
 
+      # Gets added to the keys {Pecorino::CachedThrottle} uses for its cache. The adapter can change it to make sure
+      # that blocks cached earlier are not used anymore.
+      def cache_namespace: () -> String?
+
       # Deletes leaky buckets which have an expiry value prior to now and throttle blocks which have
       # now lapsed
       def prune: () -> void
@@ -571,6 +575,9 @@ module Pecorino
     def throttled: () -> Object
 
     # sord omit - no YARD return type given, using untyped
+    def cache_namespace: () -> untyped
+
+    # sord omit - no YARD return type given, using untyped
     def adapter: () -> untyped
 
     # The key for that throttle. Each key defines a unique throttle based on either a given name or
@@ -667,7 +674,11 @@ module Pecorino
   #       test_pecorino.travel!(1.hour)
   #       post "/login"
   #     end
+  # 
+  # See {Pecorino::TestAssertions} for the assertions and {Pecorino::TestAssertions::RSpecMatchers} for the RSpec matchers
   module TestHelper
+    include Pecorino::TestAssertions
+
     # sord omit - no YARD type given for "base", using untyped
     # sord omit - no YARD return type given, using untyped
     def self.included: (untyped base) -> untyped
@@ -680,6 +691,60 @@ module Pecorino
 
     # sord omit - no YARD return type given, using untyped
     def uninstall_test_pecorino: () -> untyped
+
+    # Asserts that the throttle has accepted tokens. It does not matter whether they have leaked out since. Calls which got refused do not
+    # count. {Pecorino::LeakyBucket#fillup} always counts with the amount requested, also if the bucket overflows or was full already.
+    # A call with a negative amount is not an increment, and does not undo one.
+    # 
+    # _@param_ `key` — the throttle
+    # 
+    # _@param_ `requested` — how many tokens a single call has requested. Two calls with 10 tokens are not a call with 20.
+    # 
+    # _@param_ `times` — the exact number of calls, with that many tokens if `requested` is given
+    # 
+    # _@return_ — the return value of the block
+    # 
+    # ```ruby
+    # assert_throttle_incremented(key: "login:127.0.0.1") { post "/login" }
+    # ```
+    # 
+    # When a call costs more than one token
+    # ```ruby
+    # assert_throttle_incremented(key: "wallet", requested: 20) { wallet.withdraw(20) }
+    # ```
+    def assert_throttle_incremented: (?key: (String | Regexp | Pecorino::Throttle | Pecorino::LeakyBucket)?, ?requested: Numeric?, ?times: Integer?) -> Object
+
+    # The opposite of {#assert_throttle_incremented}
+    # 
+    # _@param_ `key` — the throttle
+    # 
+    # _@return_ — the return value of the block
+    # 
+    # ```ruby
+    # refute_throttle_incremented { get "/" }
+    # ```
+    def refute_throttle_incremented: (?key: (String | Regexp | Pecorino::Throttle | Pecorino::LeakyBucket)?) -> Object
+
+    # sord duck - #to_f looks like a duck type, replacing with untyped
+    # Asserts that the throttle is blocked at the moment
+    # 
+    # _@param_ `key` — the throttle
+    # 
+    # _@param_ `block_for` — for how many more seconds, give or take one second. The time the test itself takes is accounted for.
+    # 
+    # ```ruby
+    # assert_throttled(key: "login:127.0.0.1", block_for: 1.hour)
+    # ```
+    def assert_throttled: (?key: (String | Regexp | Pecorino::Throttle)?, ?block_for: untyped?) -> void
+
+    # Asserts that the throttle is not blocked at the moment. It may still be full and refuse the next request.
+    # 
+    # _@param_ `key` — the throttle
+    def refute_throttled: (?key: (String | Regexp | Pecorino::Throttle)?) -> void
+
+    # sord omit - no YARD type given for "success", using untyped
+    # sord omit - no YARD return type given, using untyped
+    def assert_pecorino: (untyped success) -> untyped
 
     module ClassMethods
       # Use the in-memory Pecorino for the tests in this class (or RSpec context), and everything nested in it. This is the default.
@@ -855,8 +920,15 @@ module Pecorino
 
     def initialize: () -> void
 
-    # Removes all leaky buckets and blocks
+    # Removes all leaky buckets and blocks, and forgets the increments made so far
     def clear!: () -> void
+
+    # sord duck - #to_s looks like a duck type with an equivalent RBS interface, replacing with _ToS
+    # Fills the throttle to capacity, so that it will refuse the next request and become blocked. It only leaks when you move the time,
+    # and not because the test takes long.
+    # 
+    # _@param_ `key` — the throttle to fill, or its key
+    def fill!: (key: (_ToS | Pecorino::Throttle | Pecorino::LeakyBucket)) -> void
 
     # Stops the time for the throttles, `Time.now` is not affected. Until `unfreeze_time!` gets called only `travel!` can move it.
     def freeze_time!: () -> void
@@ -913,6 +985,28 @@ module Pecorino
     # sord omit - no YARD return type given, using untyped
     def prune: () -> untyped
 
+    # sord omit - no YARD type given for "after:", using untyped
+    # sord omit - no YARD return type given, using untyped
+    def events: (?after: untyped) -> untyped
+
+    # sord omit - no YARD return type given, using untyped
+    # Returns the remaining duration of every block in effect. This is a range from what remains now to what would have remained
+    # if the test took no time since the block was set.
+    def remaining_blocks: () -> untyped
+
+    # sord omit - no YARD type given for "throttle_or_key", using untyped
+    # sord omit - no YARD return type given, using untyped
+    def self.key_of: (untyped throttle_or_key) -> untyped
+
+    # sord omit - no YARD type given for "type", using untyped
+    # sord omit - no YARD type given for "key", using untyped
+    # sord omit - no YARD type given for "n_tokens", using untyped
+    # sord omit - no YARD return type given, using untyped
+    def record: (untyped _type, untyped key, ?untyped n_tokens) -> untyped
+
+    # sord omit - no YARD return type given, using untyped
+    def monotonic_time: () -> untyped
+
     # sord omit - no YARD return type given, using untyped
     def now: () -> untyped
 
@@ -946,10 +1040,16 @@ module Pecorino
     def nanoseconds: (untyped duration) -> untyped
 
     # sord omit - no YARD type given for "key", using untyped
+    # sord omit - no YARD type given for "capacity", using untyped
     # sord omit - no YARD type given for "leak_rate", using untyped
     # sord omit - no YARD type given for "t", using untyped
     # sord omit - no YARD return type given, using untyped
-    def level_after_leak: (untyped key, untyped leak_rate, untyped t) -> untyped
+    def level_after_leak: (
+                            untyped key,
+                            untyped capacity,
+                            untyped leak_rate,
+                            untyped t
+                          ) -> untyped
 
     # sord omit - no YARD type given for "key", using untyped
     # sord omit - no YARD type given for "level", using untyped
@@ -972,6 +1072,25 @@ module Pecorino
     # sord omit - no YARD return type given, using untyped
     # 10 tokens leaking for exactly 60 seconds at 10/60 per second may leave 1e-15 of a token, which is enough to refuse a request
     def tidy: (untyped level) -> untyped
+
+    # sord omit - no YARD type given for :cache_namespace, using untyped
+    # Changes whenever a block may have been lifted without `Time.now` changing, see {Pecorino::CachedThrottle}
+    attr_reader cache_namespace: untyped
+
+    # @api private
+    class Event < Struct
+      # Returns the value of attribute number
+      attr_accessor number: Object
+
+      # Returns the value of attribute type
+      attr_accessor type: Object
+
+      # Returns the value of attribute key
+      attr_accessor key: Object
+
+      # Returns the value of attribute n_tokens
+      attr_accessor n_tokens: Object
+    end
   end
 
   # The cached throttles can be used when you want to lift your throttle blocks into
@@ -1036,6 +1155,272 @@ module Pecorino
 
     # sord omit - no YARD return type given, using untyped
     def read_cached_blocked_state: () -> untyped
+
+    # sord omit - no YARD return type given, using untyped
+    def cache_key: () -> untyped
+  end
+
+  # Assertions about what your application did with its throttles. They work with Minitest and with RSpec, where you also get
+  # {RSpecMatchers}. All of them need the test adapter, and raise with `use_real_pecorino!`.
+  # 
+  # The `key:` can be a String (which has to match exactly), a Regexp, a {Pecorino::Throttle} or a {Pecorino::LeakyBucket}.
+  # If you omit it any throttle will do.
+  module TestAssertions
+    # Asserts that the throttle has accepted tokens. It does not matter whether they have leaked out since. Calls which got refused do not
+    # count. {Pecorino::LeakyBucket#fillup} always counts with the amount requested, also if the bucket overflows or was full already.
+    # A call with a negative amount is not an increment, and does not undo one.
+    # 
+    # _@param_ `key` — the throttle
+    # 
+    # _@param_ `requested` — how many tokens a single call has requested. Two calls with 10 tokens are not a call with 20.
+    # 
+    # _@param_ `times` — the exact number of calls, with that many tokens if `requested` is given
+    # 
+    # _@return_ — the return value of the block
+    # 
+    # ```ruby
+    # assert_throttle_incremented(key: "login:127.0.0.1") { post "/login" }
+    # ```
+    # 
+    # When a call costs more than one token
+    # ```ruby
+    # assert_throttle_incremented(key: "wallet", requested: 20) { wallet.withdraw(20) }
+    # ```
+    def assert_throttle_incremented: (?key: (String | Regexp | Pecorino::Throttle | Pecorino::LeakyBucket)?, ?requested: Numeric?, ?times: Integer?) -> Object
+
+    # The opposite of {#assert_throttle_incremented}
+    # 
+    # _@param_ `key` — the throttle
+    # 
+    # _@return_ — the return value of the block
+    # 
+    # ```ruby
+    # refute_throttle_incremented { get "/" }
+    # ```
+    def refute_throttle_incremented: (?key: (String | Regexp | Pecorino::Throttle | Pecorino::LeakyBucket)?) -> Object
+
+    # sord duck - #to_f looks like a duck type, replacing with untyped
+    # Asserts that the throttle is blocked at the moment
+    # 
+    # _@param_ `key` — the throttle
+    # 
+    # _@param_ `block_for` — for how many more seconds, give or take one second. The time the test itself takes is accounted for.
+    # 
+    # ```ruby
+    # assert_throttled(key: "login:127.0.0.1", block_for: 1.hour)
+    # ```
+    def assert_throttled: (?key: (String | Regexp | Pecorino::Throttle)?, ?block_for: untyped?) -> void
+
+    # Asserts that the throttle is not blocked at the moment. It may still be full and refuse the next request.
+    # 
+    # _@param_ `key` — the throttle
+    def refute_throttled: (?key: (String | Regexp | Pecorino::Throttle)?) -> void
+
+    # sord omit - no YARD type given for "success", using untyped
+    # sord omit - no YARD return type given, using untyped
+    def assert_pecorino: (untyped success) -> untyped
+
+    # These are available in RSpec example groups
+    module RSpecMatchers
+      # sord omit - no YARD return type given, using untyped
+      # _@param_ `key` — the throttle
+      # 
+      # ```ruby
+      # expect { post "/login" }.to increment_throttle("login:127.0.0.1")
+      # expect { wallet.withdraw(20) }.to increment_throttle("wallet").requesting(20).once
+      # expect { get "/" }.not_to increment_throttle
+      # ```
+      def increment_throttle: (?(String | Regexp | Pecorino::Throttle | Pecorino::LeakyBucket)? key) -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      # ```ruby
+      # expect("login:127.0.0.1").to be_throttled.for(1.hour)
+      # ```
+      def be_throttled: () -> untyped
+    end
+
+    # Finds out which throttle is meant, and describes what has happened to the others
+    # 
+    # @api private
+    class Subject
+      # sord omit - no YARD type given for "adapter", using untyped
+      # sord omit - no YARD type given for "key", using untyped
+      def initialize: (untyped adapter, untyped key) -> void
+
+      # sord omit - no YARD type given for "key", using untyped
+      def match?: (untyped key) -> bool
+
+      # sord omit - no YARD return type given, using untyped
+      def name: () -> untyped
+
+      # sord omit - no YARD type given for "keys", using untyped
+      # sord omit - no YARD return type given, using untyped
+      def suggestion: (untyped keys) -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def exact_key: () -> untyped
+    end
+
+    # @api private
+    class Increments
+      TOLERANCE: untyped
+
+      # sord omit - no YARD type given for "adapter", using untyped
+      # sord omit - no YARD type given for "key:", using untyped
+      # sord omit - no YARD type given for "requested:", using untyped
+      # sord omit - no YARD type given for "times:", using untyped
+      def initialize: (
+                        untyped adapter,
+                        ?key: untyped,
+                        ?requested: untyped,
+                        ?times: untyped
+                      ) -> void
+
+      # sord omit - no YARD return type given, using untyped
+      def during: () -> untyped
+
+      def expected?: () -> bool
+
+      def none?: () -> bool
+
+      # sord omit - no YARD return type given, using untyped
+      def failure_message: () -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def failure_message_when_negated: () -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def events: () -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def accepted: () -> untyped
+
+      # sord omit - no YARD type given for "type", using untyped
+      # sord omit - no YARD return type given, using untyped
+      def own: (untyped _type) -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def reasons: () -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def usage: () -> untyped
+
+      # sord omit - no YARD type given for "events", using untyped
+      # sord omit - no YARD return type given, using untyped
+      def summarize: (untyped events) -> untyped
+
+      # sord omit - no YARD type given for "events", using untyped
+      # sord omit - no YARD return type given, using untyped
+      def format_calls: (untyped events) -> untyped
+
+      # sord omit - no YARD type given for "n_tokens", using untyped
+      # sord omit - no YARD return type given, using untyped
+      def format_tokens: (untyped n_tokens) -> untyped
+
+      # sord omit - no YARD type given for "count", using untyped
+      # sord omit - no YARD return type given, using untyped
+      def format_times: (untyped count) -> untyped
+    end
+
+    # @api private
+    class Blocks
+      TOLERANCE: untyped
+
+      # sord omit - no YARD type given for "adapter", using untyped
+      # sord omit - no YARD type given for "key:", using untyped
+      # sord omit - no YARD type given for "block_for:", using untyped
+      def initialize: (untyped adapter, ?key: untyped, ?block_for: untyped) -> void
+
+      def expected?: () -> bool
+
+      def none?: () -> bool
+
+      # sord omit - no YARD return type given, using untyped
+      def failure_message: () -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def failure_message_when_negated: () -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def own: () -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def blocks_in_effect: () -> untyped
+
+      # sord omit - no YARD type given for "seconds", using untyped
+      # sord omit - no YARD return type given, using untyped
+      def format_seconds: (untyped seconds) -> untyped
+    end
+
+    # @api private
+    class IncrementThrottle
+      # sord omit - no YARD type given for "adapter", using untyped
+      # sord omit - no YARD type given for "key", using untyped
+      def initialize: (untyped adapter, untyped key) -> void
+
+      # sord omit - no YARD type given for "n_tokens", using untyped
+      # sord omit - no YARD return type given, using untyped
+      def requesting: (untyped n_tokens) -> untyped
+
+      # sord omit - no YARD type given for "count", using untyped
+      # sord omit - no YARD return type given, using untyped
+      def times: (untyped count) -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def once: () -> untyped
+
+      # sord omit - no YARD type given for "block", using untyped
+      def matches?: (untyped block) -> bool
+
+      # sord omit - no YARD type given for "block", using untyped
+      def does_not_match?: (untyped block) -> bool
+
+      def supports_block_expectations?: () -> bool
+
+      def supports_value_expectations?: () -> bool
+
+      # sord omit - no YARD return type given, using untyped
+      def description: () -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def failure_message: () -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def failure_message_when_negated: () -> untyped
+
+      # sord omit - no YARD type given for "block", using untyped
+      # sord omit - no YARD return type given, using untyped
+      def run: (untyped block) -> untyped
+    end
+
+    # @api private
+    class BeThrottled
+      # sord omit - no YARD type given for "adapter", using untyped
+      def initialize: (untyped adapter) -> void
+
+      # sord omit - no YARD type given for "duration", using untyped
+      # sord omit - no YARD return type given, using untyped
+      def for: (untyped duration) -> untyped
+
+      # sord omit - no YARD type given for "key", using untyped
+      def matches?: (untyped key) -> bool
+
+      # sord omit - no YARD type given for "key", using untyped
+      def does_not_match?: (untyped key) -> bool
+
+      # sord omit - no YARD return type given, using untyped
+      def description: () -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def failure_message: () -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def failure_message_when_negated: () -> untyped
+
+      # sord omit - no YARD type given for "key", using untyped
+      # sord omit - no YARD return type given, using untyped
+      def blocks: (untyped key) -> untyped
+    end
   end
 
   # 

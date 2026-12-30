@@ -89,10 +89,14 @@ class Pecorino::CachedThrottle
   def write_cache_blocked_state(state)
     # Not using expires_at:, because Rails raises if that is in the past by the time it gets there
     remaining = state.blocked_until - Time.now
-    @cache_store.write("pecorino-cached-throttle-state-#{@throttle.key}", state, expires_in: remaining) if remaining.positive?
+    @cache_store.write(cache_key, state, expires_in: remaining) if remaining.positive?
   end
 
   def read_cached_blocked_state
-    @cache_store.read("pecorino-cached-throttle-state-#{@throttle.key}")
+    @cache_store.read(cache_key)
+  end
+
+  def cache_key
+    ["pecorino-cached-throttle-state", @throttle.key, @throttle.cache_namespace].compact.join("-")
   end
 end

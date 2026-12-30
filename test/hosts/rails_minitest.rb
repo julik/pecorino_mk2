@@ -28,6 +28,24 @@ class DefaultTest < ActiveSupport::TestCase
   end
 end
 
+class LoginTest < ActionDispatch::IntegrationTest
+  test "only invalid logins count" do
+    assert_throttle_incremented(key: "login:127.0.0.1") { post "/login", params: {password: "wrong"} }
+    assert_response :unauthorized
+    refute_throttle_incremented { post "/login", params: {password: "correct"} }
+    assert_response :ok
+  end
+
+  test "refuses further attempts" do
+    test_pecorino.fill!(key: "login:127.0.0.1")
+    post "/login", params: {password: "correct"}
+    assert_response :too_many_requests
+    travel 1.hour + 1.second
+    post "/login", params: {password: "correct"}
+    assert_response :ok
+  end
+end
+
 class RealTestCase < ActiveSupport::TestCase
   use_real_pecorino!
 end

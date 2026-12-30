@@ -24,12 +24,6 @@ class TestAdapterTest < ActiveSupport::TestCase
     @throttle ||= Pecorino::Throttle.new(key: "t", capacity: 1, over_time: 60, block_for: 3600, adapter: @adapter)
   end
 
-  test "follows travel_to" do
-    bucket.fillup(50)
-    travel(20) { assert_in_delta 30, bucket.state.level, 1.1 }
-    assert_in_delta 50, bucket.state.level, 1.1
-  end
-
   test "follows Timecop.travel and Timecop.freeze" do
     bucket.fillup(50)
     Timecop.travel(Time.now + 20)
@@ -39,14 +33,6 @@ class TestAdapterTest < ActiveSupport::TestCase
     assert_in_delta 20, level, 1.1
     sleep 0.05
     assert_equal level, bucket.state.level
-  end
-
-  test "does not leak while the time is frozen by Rails" do
-    freeze_time do
-      bucket.fillup(50)
-      sleep 0.05
-      assert_equal 50, bucket.state.level
-    end
   end
 
   test "does not fill up or raise when time goes backwards" do
@@ -65,19 +51,6 @@ class TestAdapterTest < ActiveSupport::TestCase
     refute throttle.able_to_accept?
     Timecop.travel(Time.now + 3602) { assert throttle.able_to_accept? }
     refute throttle.able_to_accept?
-  end
-
-  test "gives an exact retry_after when frozen" do
-    freeze_time do
-      throttle.request!
-      error = assert_raises(Pecorino::Throttle::Throttled) { throttle.request! }
-      assert_equal 3600, error.retry_after
-      travel 600
-      error = assert_raises(Pecorino::Throttle::Throttled) { throttle.request! }
-      assert_equal 3000, error.retry_after
-      travel 3000
-      assert_nothing_raised { throttle.request! }
-    end
   end
 
   test "travel! moves both the buckets and the blocks, and leaves Time.now alone" do

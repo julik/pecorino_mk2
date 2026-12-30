@@ -50,3 +50,40 @@ RSpec.describe "Pecorino" do
     expect(Pecorino.adapter).to equal(test_pecorino)
   end
 end
+
+RSpec.describe "Pecorino matchers" do
+  let(:throttle) { Pecorino::Throttle.new(key: "login", capacity: 2, over_time: 60, block_for: 3600) }
+
+  it "increment_throttle" do
+    expect { throttle.request(2) }.to increment_throttle("login").requesting(2).once
+    expect { throttle.request }.not_to increment_throttle
+    expect { expect { throttle.request }.to increment_throttle("login").requesting(1) }
+      .to raise_error(RSpec::Expectations::ExpectationNotMetError, /to be incremented by a call requesting 1 token in the block, but it was not.\nIt was found to be blocked once/)
+    expect { expect { throttle.request }.not_to increment_throttle.requesting(1) }.to raise_error(ArgumentError)
+  end
+
+  it "be_throttled" do
+    expect(throttle).not_to be_throttled
+    expect { expect("login").to be_throttled }.to raise_error(RSpec::Expectations::ExpectationNotMetError, /it is not blocked/)
+    test_pecorino.fill!(key: throttle)
+    throttle.request
+    expect("login").to be_throttled.for(3600)
+    expect(/log/).to be_throttled
+    expect { expect(throttle).not_to be_throttled }.to raise_error(RSpec::Expectations::ExpectationNotMetError, /but it is/)
+  end
+
+  it "assertions" do
+    expect(assert_throttle_incremented(key: "login") { throttle.request && 1 }).to eq(1)
+    expect { refute_throttle_incremented }.to raise_error(RSpec::Expectations::ExpectationNotMetError, /not to be incremented/)
+    expect { assert_throttled(key: "login") }.to raise_error(RSpec::Expectations::ExpectationNotMetError)
+  end
+
+  context "with the real one" do
+    use_real_pecorino!
+
+    it "explains itself" do
+      expect { expect {}.not_to increment_throttle }.to raise_error(/use_test_pecorino!/)
+      expect { expect("a").not_to be_throttled }.to raise_error(/use_test_pecorino!/)
+    end
+  end
+end

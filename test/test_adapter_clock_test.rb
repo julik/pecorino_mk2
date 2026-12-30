@@ -178,6 +178,19 @@ class TestAdapterClockTest < ActiveSupport::TestCase
     end
   end
 
+  test "being suspended during fill! and set_block does not count as time travel" do
+    1.upto(40) do |n_reads|
+      use_clocks(FakeClocks.new)
+      @clocks.after_reads(n_reads) { @clocks.pass(5) }
+      @adapter.fill!(key: "bucket")
+      block!(60)
+      assert_predicate bucket.state, :full?, "After #{n_reads} reads"
+      assert_operator @adapter.remaining_blocks.fetch("throttle").end, :>=, 60, "After #{n_reads} reads"
+      10.times { bucket.state }
+      assert_predicate bucket.state, :full?, "After #{n_reads} reads"
+    end
+  end
+
   test "time does not run backwards while travelled, however long reading the clocks takes" do
     random = Random.new(42)
     Timecop.travel(Time.now + 100)
