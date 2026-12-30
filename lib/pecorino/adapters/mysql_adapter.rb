@@ -104,7 +104,8 @@ class Pecorino::Adapters::MysqlAdapter < Pecorino::Adapters::DatabaseAdapter
     loop do
       n_deleted = transaction do |c|
         keys = c.select_values(expired_keys_sql)
-        c.execute(sql("DELETE FROM #{table_name} WHERE `key` IN (:keys)", keys: keys)) if keys.any?
+        # With an IN() the optimizer can choose to scan the entire table, and will then wait for the rows we have skipped
+        keys.each { |key| c.execute(sql("DELETE FROM #{table_name} WHERE `key` = :key", key: key)) }
         keys.length
       end
       break if n_deleted.zero?
@@ -120,6 +121,7 @@ class Pecorino::Adapters::MysqlAdapter < Pecorino::Adapters::DatabaseAdapter
     rescue ActiveRecord::Deadlocked
       raise if with_connection(&:transaction_open?) || n_retries >= MAX_DEADLOCK_RETRIES
       n_retries += 1
+      sleep(rand * 0.01 * n_retries) # otherwise the same transactions will just collide again
       retry
     end
   end

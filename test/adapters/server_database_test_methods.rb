@@ -19,8 +19,9 @@ module ServerDatabaseTestMethods
   end
 
   def test_prune_skips_locked_rows
-    locked_key, expired_key = random_key, random_key
-    [locked_key, expired_key].each do |key|
+    # Delete most of the table, since the query planner might opt for a full scan then
+    locked_key, *expired_keys = 50.times.map { random_key }
+    [locked_key, *expired_keys].each do |key|
       adapter.add_tokens(key: key, capacity: 1, leak_rate: 1000, n_tokens: 1)
       adapter.set_block(key: key, block_for: 0.001)
     end
@@ -40,7 +41,7 @@ module ServerDatabaseTestMethods
 
     tables.each do |table|
       assert_includes keys_in(table), locked_key
-      refute_includes keys_in(table), expired_key
+      assert_empty keys_in(table) & expired_keys
     end
 
     may_release << true
