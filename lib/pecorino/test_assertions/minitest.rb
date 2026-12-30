@@ -26,6 +26,20 @@ module Pecorino::TestAssertions::Minitest
     result
   end
 
+  # Asserts that the block can be called that many times, and gets refused the next time. The time stands still for the throttles meanwhile,
+  # so it does not matter how long the calls take. If the refused call raises, the error gets rescued.
+  #
+  # @example
+  #   assert_throttled_after(5) { post "/login" }
+  #   assert_response :too_many_requests
+  # @param n_times[Integer] how many calls have to be accepted
+  # @param key[String, Regexp, Pecorino::Throttle, Pecorino::TestThrottles, nil] the throttle which has to refuse the call
+  # @return [void]
+  def assert_throttled_after(n_times, key: nil, &block)
+    limit = Pecorino::TestAssertions::Limit.new(test_pecorino, n_times, key: key)
+    assert(limit.reached?(&block), -> { limit.failure_message })
+  end
+
   # The opposite of {#assert_throttle_incremented}
   #
   # @example

@@ -9,6 +9,10 @@ module Pecorino::TestAssertions
   autoload :RSpec, "pecorino/test_assertions/rspec"
 
   autoload :Subject, "pecorino/test_assertions/subject"
+  autoload :Usage, "pecorino/test_assertions/usage"
+  autoload :Limit, "pecorino/test_assertions/limit"
+  autoload :RefusalNote, "pecorino/test_assertions/refusal_note"
+  autoload :BeThrottledAfter, "pecorino/test_assertions/be_throttled_after"
   autoload :Increments, "pecorino/test_assertions/increments"
   autoload :Blocks, "pecorino/test_assertions/blocks"
   autoload :IncrementThrottle, "pecorino/test_assertions/increment_throttle"

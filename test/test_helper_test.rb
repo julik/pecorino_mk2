@@ -2,6 +2,7 @@
 
 require_relative "test_helper"
 require "open3"
+require "minitest/mock"
 
 class TestHelperTest < ActiveSupport::TestCase
   class PlainMinitestHost < Minitest::Test
@@ -20,14 +21,15 @@ class TestHelperTest < ActiveSupport::TestCase
   end
 
   test "restores the adapter, also if the test fails or assigns another one" do
-    before = Pecorino.replace_adapter(real_adapter = Pecorino::Adapters::MemoryAdapter.new)
+    before = Pecorino.instance_variable_get(:@adapter)
+    Pecorino.adapter = real_adapter = Pecorino::Adapters::MemoryAdapter.new
 
     assert_predicate PlainMinitestHost.new(:test_passing).run, :passed?
     assert_same real_adapter, Pecorino.adapter
     refute_predicate PlainMinitestHost.new(:test_failing).run, :passed?
     assert_same real_adapter, Pecorino.adapter
   ensure
-    Pecorino.replace_adapter(before)
+    Pecorino.adapter = before
   end
 
   test "does not define constants which would hide those of the application" do
@@ -36,11 +38,131 @@ class TestHelperTest < ActiveSupport::TestCase
   end
 
   test "does not resolve the default adapter, as there may be no database" do
-    before = Pecorino.replace_adapter(nil)
+    before = Pecorino.instance_variable_get(:@adapter)
+    Pecorino.adapter = nil
     assert_predicate PlainMinitestHost.new(:test_passing).run, :passed?
-    assert_nil Pecorino.replace_adapter(nil)
+    assert_nil Pecorino.instance_variable_get(:@adapter)
   ensure
-    Pecorino.replace_adapter(before)
+    Pecorino.adapter = before
+  end
+
+  class InterleavingHost < Minitest::Test
+    include Pecorino::TestHelper
+
+    SERVER_REQUESTS = Queue.new
+    SERVER_RESPONSES = Queue.new
+
+    def self.runnable_methods = []
+
+    def test_isolation
+      200.times do |n|
+        throttle = Pecorino::Throttle.new(key: "shared", capacity: 1, over_time: 3600)
+        assert_same test_pecorino, Thread.new { Fiber.new { Pecorino.adapter }.resume }.value
+        assert_throttle_incremented(times: 1) { throttle.request! }
+        Thread.pass
+        assert_predicate throttle.request, :blocked?
+        test_pecorino.clear!
+      end
+    end
+
+    def test_server
+      SERVER_REQUESTS << true
+      assert_same test_pecorino, SERVER_RESPONSES.pop
+    end
+  end
+
+  class RealHost < InterleavingHost
+    use_real_pecorino!
+
+    def test_real = assert_kind_of(Pecorino::Adapters::MemoryAdapter, Pecorino.adapter)
+  end
+
+  test "isolates tests in parallel threads, including the threads and fibers they start" do
+    results = 8.times.map { Thread.new { InterleavingHost.new(:test_isolation).run } }.map(&:value)
+    assert results.all?(&:passed?), results.flat_map(&:failures).join("\n")
+  end
+
+  test "a test with the real adapter does not get the adapter of a test in another thread" do
+    before = Pecorino.instance_variable_get(:@adapter)
+    Pecorino.adapter = Pecorino::Adapters::MemoryAdapter.new
+    slot = Thread.new { Pecorino::TestIsolation.start(Pecorino::TestAdapter.new) }.value
+    result = RealHost.new(:test_real).run
+    assert_predicate result, :passed?, result.failures.join
+  ensure
+    Pecorino::TestIsolation.finish(slot)
+    Pecorino.adapter = before
+  end
+
+  test "a server thread started earlier uses the adapter of the running test, and raises if there are several" do
+    server = Thread.new do
+      while InterleavingHost::SERVER_REQUESTS.pop
+        InterleavingHost::SERVER_RESPONSES << begin
+          Pecorino.adapter
+        rescue => e
+          e
+        end
+      end
+    end
+    2.times { assert_predicate InterleavingHost.new(:test_server).run, :passed? }
+
+    slots = 2.times.map { Thread.new { Pecorino::TestIsolation.start(Pecorino::TestAdapter.new) }.value }
+    InterleavingHost::SERVER_REQUESTS << true
+    assert_match(/parallel threads/, InterleavingHost::SERVER_RESPONSES.pop.message)
+  ensure
+    slots&.each { |slot| Pecorino::TestIsolation.finish(slot) }
+    InterleavingHost::SERVER_REQUESTS << nil
+    server.join
+  end
+
+  class RefusedHost < Minitest::Test
+    include Pecorino::TestHelper
+
+    def self.runnable_methods = []
+
+    def request(n) = n.times { Pecorino::Throttle.new(key: "login", capacity: 1, over_time: 60).request }
+
+    def test_refused
+      request(2)
+      assert_equal 200, 429
+    end
+
+    def test_raising
+      request(2)
+      raise "Oops"
+    end
+
+    def test_not_refused
+      request(1)
+      flunk "Unrelated"
+    end
+
+    def test_travelling
+      throttle = Pecorino::Throttle.new(key: "login", capacity: 1, over_time: 60)
+      Time.stub(:now, Time.at(1000, 700, :millisecond)) { 2.times { throttle.request } }
+      Time.stub(:now, Time.at(1060)) { throttle.request! }
+    end
+
+    def test_explained_already
+      request(2)
+      assert_throttled_after(2) { request(1) }
+    end
+
+    def test_skipped
+      request(2)
+      skip "Later"
+    end
+  end
+
+  test "mentions refused requests if the test fails, also after going through Marshal" do
+    message = ->(name) { Marshal.load(Marshal.dump(RefusedHost.new(name).run)).failures.first.message }
+    note = "Pecorino has refused requests during this test:\n  \"login\": accepted 1 token (once); refused 1 token (once) - the capacity is 1"
+    assert_match(/Expected: 200.*#{Regexp.escape(note)}/m, message.call(:test_refused))
+    assert_match(/Oops.*#{Regexp.escape(note)}/m, message.call(:test_raising))
+    assert_equal "Unrelated", message.call(:test_not_refused)
+    assert_equal "Later", message.call(:test_skipped)
+    assert_match(/with_usec: true/, message.call(:test_travelling))
+    refute_match(/with_usec: true/, message.call(:test_raising))
+    refute_match(/has refused requests/, message.call(:test_explained_already))
   end
 
   test "works in a Rails application with Minitest" do
@@ -48,16 +170,25 @@ class TestHelperTest < ActiveSupport::TestCase
   end
 
   test "works in a Rails application with RSpec" do
-    assert_host_passes(/12 examples, 0 failures/, "rspec", "rails_rspec.rb")
+    assert_host_passes(/15 examples, 0 failures/, "rspec", "rails_rspec.rb")
   end
 
   test "works with RSpec and without Rails" do
-    assert_host_passes(/10 examples, 0 failures/, "rspec", "plain_rspec.rb")
+    assert_host_passes(/13 examples, 0 failures/, "rspec", "plain_rspec.rb")
+  end
+
+  test "mentions refused requests with RSpec" do
+    output, _status = run_host("rspec", "failing_rspec.rb")
+    assert_match(/expected: 200.*Pecorino has refused requests during this test:.*"login": refused 1 token \(once\) - the capacity is 1/m, output)
   end
 
   def assert_host_passes(expected_output, executable, filename)
-    output, status = Open3.capture2e({"RAILS_ENV" => "test", "DATABASE_URL" => "sqlite3::memory:"}, "bundle", "exec", executable, File.join(__dir__, "hosts", filename))
+    output, status = run_host(executable, filename)
     assert_predicate status, :success?, output
     assert_match expected_output, output
+  end
+
+  def run_host(executable, filename)
+    Open3.capture2e({"RAILS_ENV" => "test", "DATABASE_URL" => "sqlite3::memory:"}, "bundle", "exec", executable, File.join(__dir__, "hosts", filename))
   end
 end

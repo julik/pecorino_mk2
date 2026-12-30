@@ -12,7 +12,11 @@ class Pecorino::TestAssertions::Blocks
   end
 
   def expected?
-    own.any? { |_key, remaining| @block_for.nil? || @block_for.between?(remaining.begin - TOLERANCE, remaining.end + TOLERANCE) }
+    @subject.all? do |subject|
+      own.any? do |key, remaining|
+        subject.match?(key) && (@block_for.nil? || @block_for.between?(remaining.begin - TOLERANCE, remaining.end + TOLERANCE))
+      end
+    end
   end
 
   def none?
@@ -21,7 +25,13 @@ class Pecorino::TestAssertions::Blocks
 
   def failure_message
     expectation = "Expected #{@subject.name} to be throttled#{" for #{format_seconds(@block_for)}" if @block_for}"
-    reality = none? ? "it is not blocked" : "it is blocked for #{own.values.map { |remaining| format_seconds(remaining.begin) }.join(", ")}"
+    reality = if none?
+      "it is not blocked"
+    elsif @block_for
+      "it is blocked for #{own.values.map { |remaining| format_seconds(remaining.begin) }.join(", ")}"
+    else
+      "some of them are not"
+    end
     hint = "It was used, but only becomes blocked once `request` finds no room for the tokens. `able_to_accept?` does not block." if none? && @used_keys.any? { |key| @subject.match?(key) }
     ["#{expectation}, but #{reality}.", hint, @subject.suggestion(@remaining.keys), *blocks_in_effect].compact.join("\n")
   end

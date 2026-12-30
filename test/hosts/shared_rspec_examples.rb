@@ -72,6 +72,25 @@ RSpec.describe "Pecorino matchers" do
     expect { expect(throttle).not_to be_throttled }.to raise_error(RSpec::Expectations::ExpectationNotMetError, /but it is/)
   end
 
+  it "be_throttled_after" do
+    expect { throttle.request }.to be_throttled_after(2)
+    expect { expect { throttle.request }.to be_throttled_after(2) }.to raise_error(RSpec::Expectations::ExpectationNotMetError, /but call 1 already was/)
+  end
+
+  it "throttles_touched and fill!" do
+    touched = test_pecorino.throttles_touched { throttle.request! }
+    expect(touched.keys).to contain_exactly("login")
+    touched.fill!
+    expect { throttle.request! }.to raise_error(Pecorino::Throttle::Throttled)
+    expect(touched).to be_throttled
+  end
+
+  it "mentions refused requests if an example fails" do
+    test_pecorino.fill!
+    throttle.request
+    expect(Pecorino::TestAssertions::RefusalNote.for(test_pecorino, "")).to match(/"login": refused 1 token/)
+  end
+
   context "with the real one" do
     use_real_pecorino!
 

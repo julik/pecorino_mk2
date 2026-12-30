@@ -36,12 +36,6 @@ module Pecorino
   sig { returns(Pecorino::Adapters::BaseAdapter) }
   def self.adapter; end
 
-  # sord omit - no YARD type given for "adapter", using untyped
-  # sord omit - no YARD return type given, using untyped
-  # Sets the adapter and returns the one configured before, or nil if the default was in use
-  sig { params(adapter: T.untyped).returns(T.untyped) }
-  def self.replace_adapter(adapter); end
-
   # Returns the database implementation for setting the values atomically. Since the implementation
   # differs per database, this method will return a different adapter depending on which database is
   # being used.
@@ -1110,17 +1104,35 @@ SQL
     sig { void }
     def initialize; end
 
-    # Removes all leaky buckets and blocks, and forgets the increments made so far
+    # Removes all leaky buckets and blocks, and forgets what has happened so far
     sig { void }
     def clear!; end
 
-    # sord duck - #to_s looks like a duck type, replacing with untyped
-    # Fills the throttle to capacity, so that it will refuse the next request and become blocked. It only leaks when you move the time,
-    # and not because the test takes long.
+    # Fills throttles, so that they refuse the next request and become blocked. This also applies to throttles which only get used later on,
+    # so there is no need to know what they are. They only leak when you move the time, and not because the test takes long.
     # 
-    # _@param_ `key` — the throttle to fill, or its key
-    sig { params(key: T.any(T.untyped, Pecorino::Throttle, Pecorino::LeakyBucket)).void }
-    def fill!(key:); end
+    # _@param_ `key` — which throttles to fill. If omitted it will be all of them.
+    # 
+    # _@param_ `leaving` — how many tokens should still fit
+    # 
+    # ```ruby
+    # test_pecorino.fill!
+    # test_pecorino.fill!(key: /login/, leaving: 1)
+    # ```
+    sig { params(key: T.nilable(T.any(String, Regexp, Pecorino::Throttle, Pecorino::LeakyBucket, Pecorino::TestThrottle, Pecorino::TestThrottles)), leaving: Numeric).void }
+    def fill!(key: nil, leaving: 0); end
+
+    # Returns the throttles which got used, including those which only got checked with `able_to_accept?`
+    # 
+    # _@param_ `key` — only return the throttles which match
+    # 
+    # ```ruby
+    # janes = test_pecorino.throttles_touched { login_as "jane" }
+    # bobs = test_pecorino.throttles_touched { login_as "bob" }
+    # assert_empty janes & bobs
+    # ```
+    sig { params(key: T.nilable(T.any(String, Regexp, Pecorino::Throttle))).returns(Pecorino::TestThrottles) }
+    def throttles_touched(key: nil); end
 
     # Stops the time for the throttles, `Time.now` is not affected. Until `unfreeze_time!` gets called only `travel!` can move it.
     sig { void }
@@ -1201,6 +1213,24 @@ SQL
     def events(after: 0); end
 
     # sord omit - no YARD return type given, using untyped
+    sig { returns(T.untyped) }
+    def last_event_number; end
+
+    # sord omit - no YARD type given for "key", using untyped
+    # sord omit - no YARD return type given, using untyped
+    sig { params(key: T.untyped).returns(T.untyped) }
+    def capacity_of(key); end
+
+    # sord omit - no YARD type given for "key", using untyped
+    # sord omit - no YARD return type given, using untyped
+    sig { params(key: T.untyped).returns(T.untyped) }
+    def level_of(key); end
+
+    # sord omit - no YARD return type given, using untyped
+    sig { returns(T.untyped) }
+    def with_stopped_time; end
+
+    # sord omit - no YARD return type given, using untyped
     # Returns the remaining duration of every block in effect. This is a range from what remains now to what would have remained
     # if the test took no time since the block was set.
     sig { returns(T.untyped) }
@@ -1214,9 +1244,21 @@ SQL
     # sord omit - no YARD type given for "type", using untyped
     # sord omit - no YARD type given for "key", using untyped
     # sord omit - no YARD type given for "n_tokens", using untyped
+    # sord omit - no YARD type given for "barely:", using untyped
     # sord omit - no YARD return type given, using untyped
-    sig { params(type: T.untyped, key: T.untyped, n_tokens: T.untyped).returns(T.untyped) }
-    def record(type, key, n_tokens = nil); end
+    sig do
+      params(
+        type: T.untyped,
+        key: T.untyped,
+        n_tokens: T.untyped,
+        barely: T.untyped
+      ).returns(T.untyped)
+    end
+    def record(type, key, n_tokens = nil, barely: false); end
+
+    # sord omit - no YARD return type given, using untyped
+    sig { returns(T.untyped) }
+    def next_number; end
 
     # sord omit - no YARD return type given, using untyped
     sig { returns(T.untyped) }
@@ -1321,7 +1363,172 @@ SQL
       # Returns the value of attribute n_tokens
       sig { returns(Object) }
       attr_accessor :n_tokens
+
+      # Returns the value of attribute barely
+      sig { returns(Object) }
+      attr_accessor :barely
     end
+
+    class Fill < Struct
+      # Returns the value of attribute number
+      sig { returns(Object) }
+      attr_accessor :number
+
+      # Returns the value of attribute subject
+      sig { returns(Object) }
+      attr_accessor :subject
+
+      # Returns the value of attribute leaving
+      sig { returns(Object) }
+      attr_accessor :leaving
+
+      # Returns the value of attribute time
+      sig { returns(Object) }
+      attr_accessor :time
+
+      # Returns the value of attribute filled_at
+      sig { returns(Object) }
+      attr_accessor :filled_at
+    end
+  end
+
+  # A throttle or leaky bucket which was used in a test. Obtain it from {Pecorino::TestAdapter#throttles_touched}. It shows the throttle as it
+  # is now, and not as it was at the time.
+  class TestThrottle
+    # sord omit - no YARD type given for "adapter", using untyped
+    # sord omit - no YARD type given for "key", using untyped
+    sig { params(adapter: T.untyped, key: T.untyped).void }
+    def initialize(adapter, key); end
+
+    # _@return_ — nil if the throttle was blocked every time, as the capacity is not looked at then
+    sig { returns(T.nilable(Numeric)) }
+    def capacity; end
+
+    # _@return_ — the current level, or nil if the capacity is not known
+    sig { returns(T.nilable(Float)) }
+    def level; end
+
+    sig { returns(T::Boolean) }
+    def blocked?; end
+
+    # Fills the throttle, so that it refuses the next request
+    # 
+    # _@param_ `leaving` — how many tokens should still fit
+    sig { params(leaving: Numeric).void }
+    def fill!(leaving: 0); end
+
+    # sord omit - no YARD type given for "other", using untyped
+    # sord omit - no YARD return type given, using untyped
+    # Throttles with the same key are the same throttle
+    sig { params(other: T.untyped).returns(T.untyped) }
+    def ==(other); end
+
+    # sord omit - no YARD return type given, using untyped
+    sig { returns(T.untyped) }
+    def hash; end
+
+    # sord omit - no YARD return type given, using untyped
+    sig { returns(T.untyped) }
+    def inspect; end
+
+    sig { returns(String) }
+    attr_reader :key
+  end
+
+  # Gives every running test its own `Pecorino.adapter`, so that tests can run in parallel threads. The adapter is found via the storage of
+  # the current Fiber, which threads and fibers started by the test inherit. Gets activated by {Pecorino::TestHelper}, and is not
+  # there in production.
+  # 
+  # @api private
+  module TestIsolation
+    STORAGE_KEY = T.let(:pecorino_test_slot, T.untyped)
+
+    # sord omit - no YARD type given for "adapter", using untyped
+    # sord omit - no YARD return type given, using untyped
+    sig { params(adapter: T.untyped).returns(T.untyped) }
+    def self.start(adapter); end
+
+    # sord omit - no YARD type given for "slot", using untyped
+    # sord omit - no YARD return type given, using untyped
+    sig { params(slot: T.untyped).returns(T.untyped) }
+    def self.finish(slot); end
+
+    # sord omit - no YARD return type given, using untyped
+    sig { returns(T.untyped) }
+    def self.current_slot; end
+
+    # What `Pecorino.adapter` is in one test. Without an adapter it is the one of the application.
+    class Slot < Struct
+      # Returns the value of attribute adapter
+      sig { returns(Object) }
+      attr_accessor :adapter
+    end
+
+    # Takes precedence over the methods of the Pecorino module. An adapter assigned in a test is gone once the test ends.
+    module AdapterOverride
+      # sord omit - no YARD return type given, using untyped
+      sig { returns(T.untyped) }
+      def adapter; end
+
+      # sord omit - no YARD type given for "adapter", using untyped
+      # sord omit - no YARD return type given, using untyped
+      sig { params(adapter: T.untyped).returns(T.untyped) }
+      def adapter=(adapter); end
+    end
+  end
+
+  # The throttles which were used in a test, in the order of their first use. Obtain them from {Pecorino::TestAdapter#throttles_touched}.
+  # This is always a collection, also if there is just one throttle or none.
+  class TestThrottles
+    include Enumerable
+
+    # sord omit - no YARD type given for "throttles", using untyped
+    sig { params(throttles: T.untyped).void }
+    def initialize(throttles); end
+
+    # sord omit - no YARD return type given, using untyped
+    sig { params(block: T.proc.params(throttle: Pecorino::TestThrottle).void).returns(T.untyped) }
+    def each(&block); end
+
+    sig { returns(T::Array[String]) }
+    def keys; end
+
+    # Fills all of these throttles, so that they refuse the next request
+    # 
+    # _@param_ `leaving` — how many tokens should still fit into each
+    sig { params(leaving: Numeric).void }
+    def fill!(leaving: 0); end
+
+    # sord omit - no YARD type given for "other", using untyped
+    # _@return_ — the throttles which are in both
+    sig { params(other: T.untyped).returns(Pecorino::TestThrottles) }
+    def &(other); end
+
+    # sord omit - no YARD type given for "other", using untyped
+    # _@return_ — the throttles which are not in the other one
+    sig { params(other: T.untyped).returns(Pecorino::TestThrottles) }
+    def -(other); end
+
+    # sord omit - no YARD type given for "other", using untyped
+    # _@return_ — the throttles which are in any of the two
+    sig { params(other: T.untyped).returns(Pecorino::TestThrottles) }
+    def |(other); end
+
+    sig { returns(Integer) }
+    def size; end
+
+    sig { returns(T::Boolean) }
+    def empty?; end
+
+    # sord omit - no YARD type given for "other", using untyped
+    # sord omit - no YARD return type given, using untyped
+    # Two collections are equal if they contain the same throttles, in any order
+    sig { params(other: T.untyped).returns(T.untyped) }
+    def ==(other); end
+
+    # sord omit - no YARD return type given, using untyped
+    sig { returns(T.untyped) }
+    def inspect; end
   end
 
   # The cached throttles can be used when you want to lift your throttle blocks into
@@ -1404,6 +1611,36 @@ SQL
   # Checks for what your application did with its throttles, with a module to include for every supported test framework.
   # {Pecorino::TestHelper} picks the right one. All of them need the test adapter, and raise with `use_real_pecorino!`.
   module TestAssertions
+    # Repeats something until it should get refused
+    # 
+    # @api private
+    class Limit
+      # sord omit - no YARD type given for "adapter", using untyped
+      # sord omit - no YARD type given for "n_times", using untyped
+      # sord omit - no YARD type given for "key:", using untyped
+      sig { params(adapter: T.untyped, n_times: T.untyped, key: T.untyped).void }
+      def initialize(adapter, n_times, key: nil); end
+
+      sig { params(block: T.untyped).returns(T::Boolean) }
+      def reached?(&block); end
+
+      sig { returns(T::Boolean) }
+      def refused?; end
+
+      # sord omit - no YARD type given for "number", using untyped
+      sig { params(number: T.untyped).returns(T::Boolean) }
+      def refused_after?(number); end
+
+      # sord omit - no YARD type given for "reality", using untyped
+      # sord omit - no YARD return type given, using untyped
+      sig { params(reality: T.untyped).returns(T.untyped) }
+      def fail_with(reality); end
+
+      # sord omit - no YARD type given for :failure_message, using untyped
+      sig { returns(T.untyped) }
+      attr_reader :failure_message
+    end
+
     # Matchers for what your application did with its throttles. {Pecorino::TestHelper} includes them for RSpec.
     # 
     # The key can be a String (which has to match exactly), a Regexp, a {Pecorino::Throttle} or a {Pecorino::LeakyBucket}.
@@ -1425,6 +1662,20 @@ SQL
       def increment_throttle(key = nil); end
 
       # sord omit - no YARD return type given, using untyped
+      # Checks that the block can be called that many times, and gets refused the next time. The time stands still for the throttles meanwhile,
+      # so it does not matter how long the calls take. If the refused call raises, the error gets rescued.
+      # 
+      # _@param_ `n_times` — how many calls have to be accepted
+      # 
+      # _@param_ `key` — the throttle which has to refuse the call
+      # 
+      # ```ruby
+      # expect { post "/login" }.to be_throttled_after(5)
+      # ```
+      sig { params(n_times: Integer, key: T.nilable(T.any(String, Regexp, Pecorino::Throttle, Pecorino::TestThrottles))).returns(T.untyped) }
+      def be_throttled_after(n_times, key: nil); end
+
+      # sord omit - no YARD return type given, using untyped
       # Checks that the throttle is blocked at the moment, and with `for` how much longer that lasts - give or take one second
       # 
       # ```ruby
@@ -1432,6 +1683,51 @@ SQL
       # ```
       sig { returns(T.untyped) }
       def be_throttled; end
+    end
+
+    # Describes what has happened to the throttles
+    # 
+    # @api private
+    class Usage
+      # sord omit - no YARD type given for "adapter", using untyped
+      # sord omit - no YARD type given for "events", using untyped
+      sig { params(adapter: T.untyped, events: T.untyped).void }
+      def initialize(adapter, events); end
+
+      # sord omit - no YARD return type given, using untyped
+      sig { returns(T.untyped) }
+      def lines; end
+
+      # sord omit - no YARD type given for "events", using untyped
+      # sord omit - no YARD return type given, using untyped
+      sig { params(events: T.untyped).returns(T.untyped) }
+      def self.format_calls(events); end
+
+      # sord omit - no YARD type given for "n_tokens", using untyped
+      # sord omit - no YARD return type given, using untyped
+      sig { params(n_tokens: T.untyped).returns(T.untyped) }
+      def self.format_tokens(n_tokens); end
+
+      # sord omit - no YARD type given for "number", using untyped
+      # sord omit - no YARD return type given, using untyped
+      sig { params(number: T.untyped).returns(T.untyped) }
+      def self.format_number(number); end
+
+      # sord omit - no YARD type given for "count", using untyped
+      # sord omit - no YARD return type given, using untyped
+      sig { params(count: T.untyped).returns(T.untyped) }
+      def self.format_times(count); end
+
+      # sord omit - no YARD type given for "events", using untyped
+      # sord omit - no YARD return type given, using untyped
+      sig { params(events: T.untyped).returns(T.untyped) }
+      def summarize(events); end
+
+      # sord omit - no YARD type given for "key", using untyped
+      # sord omit - no YARD type given for "events", using untyped
+      # sord omit - no YARD return type given, using untyped
+      sig { params(key: T.untyped, events: T.untyped).returns(T.untyped) }
+      def capacity(key, events); end
     end
 
     # @api private
@@ -1489,6 +1785,10 @@ SQL
       sig { returns(T.untyped) }
       def name; end
 
+      # Every throttle of a collection has to match, but for a Regexp one of them is enough
+      sig { returns(T::Boolean) }
+      def all?; end
+
       # sord omit - no YARD type given for "keys", using untyped
       # sord omit - no YARD return type given, using untyped
       sig { params(keys: T.untyped).returns(T.untyped) }
@@ -1533,6 +1833,20 @@ SQL
         ).returns(Object)
       end
       def assert_throttle_incremented(key: nil, requested: nil, times: nil, &block); end
+
+      # Asserts that the block can be called that many times, and gets refused the next time. The time stands still for the throttles meanwhile,
+      # so it does not matter how long the calls take. If the refused call raises, the error gets rescued.
+      # 
+      # _@param_ `n_times` — how many calls have to be accepted
+      # 
+      # _@param_ `key` — the throttle which has to refuse the call
+      # 
+      # ```ruby
+      # assert_throttled_after(5) { post "/login" }
+      # assert_response :too_many_requests
+      # ```
+      sig { params(n_times: Integer, key: T.nilable(T.any(String, Regexp, Pecorino::Throttle, Pecorino::TestThrottles)), block: T.untyped).void }
+      def assert_throttled_after(n_times, key: nil, &block); end
 
       # The opposite of {#assert_throttle_incremented}
       # 
@@ -1626,11 +1940,6 @@ SQL
       # sord omit - no YARD type given for "events", using untyped
       # sord omit - no YARD return type given, using untyped
       sig { params(events: T.untyped).returns(T.untyped) }
-      def summarize(events); end
-
-      # sord omit - no YARD type given for "events", using untyped
-      # sord omit - no YARD return type given, using untyped
-      sig { params(events: T.untyped).returns(T.untyped) }
       def format_calls(events); end
 
       # sord omit - no YARD type given for "n_tokens", using untyped
@@ -1679,6 +1988,62 @@ SQL
       # sord omit - no YARD return type given, using untyped
       sig { params(key: T.untyped).returns(T.untyped) }
       def blocks(key); end
+    end
+
+    # If a test fails and there was a throttle refusing something, that may well be the reason - and quite a puzzle if all you see is a 429
+    # 
+    # @api private
+    module RefusalNote
+      TRAVEL_HINT = T.let("The block was about to end in less than a second. Rails cuts off the fraction when travelling, so if you wanted to arrive " \
+"at the end of it use `travel(duration, with_usec: true)`", T.untyped)
+
+      # sord omit - no YARD type given for "adapter", using untyped
+      # sord omit - no YARD return type given, using untyped
+      # _@param_ `message` — what the test failed with. An assertion of ours may have said it all already.
+      sig { params(adapter: T.untyped, message: String).returns(T.untyped) }
+      def self.for(adapter, message); end
+
+      # Gets mixed into the failures of Minitest. This has to be a module, as parallel tests marshal the failures.
+      module Message
+        # sord omit - no YARD return type given, using untyped
+        sig { returns(T.untyped) }
+        def message; end
+
+        # sord omit - no YARD type given for :pecorino_note, using untyped
+        sig { params(pecorino_note: T.untyped).returns(T.untyped) }
+        attr_writer :pecorino_note
+      end
+    end
+
+    # @api private
+    class BeThrottledAfter
+      # sord omit - no YARD type given for "adapter", using untyped
+      # sord omit - no YARD type given for "n_times", using untyped
+      # sord omit - no YARD type given for "key:", using untyped
+      sig { params(adapter: T.untyped, n_times: T.untyped, key: T.untyped).void }
+      def initialize(adapter, n_times, key: nil); end
+
+      # sord omit - no YARD type given for "block", using untyped
+      sig { params(block: T.untyped).returns(T::Boolean) }
+      def matches?(block); end
+
+      # sord omit - no YARD type given for "_block", using untyped
+      sig { params(_block: T.untyped).returns(T::Boolean) }
+      def does_not_match?(_block); end
+
+      sig { returns(T::Boolean) }
+      def supports_block_expectations?; end
+
+      sig { returns(T::Boolean) }
+      def supports_value_expectations?; end
+
+      # sord omit - no YARD return type given, using untyped
+      sig { returns(T.untyped) }
+      def description; end
+
+      # sord omit - no YARD return type given, using untyped
+      sig { returns(T.untyped) }
+      def failure_message; end
     end
 
     # @api private

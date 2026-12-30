@@ -126,7 +126,7 @@ class TestAssertionsTest < ActiveSupport::TestCase
       Expected throttle "login:127.0.0" to be incremented 2 times by calls requesting 1 token during this test, but it was not.
       Did you mean "login:127.0.0.1"?
       Throttles used during this test:
-        "login:127.0.0.1": accepted 3 tokens (once); refused 1 token (once); found blocked 2 times
+        "login:127.0.0.1": accepted 3 tokens (once); refused 1 token (once); found blocked 2 times - the capacity is 3
         "bucket": accepted 2 tokens (once)
     MESSAGE
     assert_fails(/It refused 1 token \(once\) because there was no room/) { assert_throttle_incremented(key: throttle, requested: 1) }
@@ -163,10 +163,10 @@ class TestAssertionsTest < ActiveSupport::TestCase
     assert_throttled(block_for: 30.minutes)
   end
 
-  test "looking at the block does not leave a trace in the messages" do
+  test "a throttle which was blocked directly is mentioned as such" do
     Pecorino::Block.set!(key: "a", block_for: 60)
     assert_throttled(key: "a")
-    assert_fails(/No throttles were used/) { assert_throttle_incremented }
+    assert_fails(/  "a": blocked using Pecorino::Block$/) { assert_throttle_incremented }
   end
 
   test "a filled throttle refuses the next request and becomes blocked" do

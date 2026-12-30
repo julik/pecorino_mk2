@@ -13,14 +13,16 @@ class Pecorino::TestAssertions::Increments
   end
 
   def during
-    last_number = @adapter.events.last&.number || 0
+    last_number = @adapter.last_event_number
     @period = "in the block"
     yield.tap { @events = @adapter.events(after: last_number) }
   end
 
   def expected?
-    matching = accepted.select { |event| @requested.nil? || (event.n_tokens - @requested).abs <= TOLERANCE }
-    @times ? matching.length == @times : matching.any?
+    @subject.all? do |subject|
+      matching = accepted.select { |event| subject.match?(event.key) && (@requested.nil? || (event.n_tokens - @requested).abs <= TOLERANCE) }
+      @times ? matching.length == @times : matching.any?
+    end
   end
 
   def none?
@@ -63,27 +65,18 @@ class Pecorino::TestAssertions::Increments
 
   def usage
     return ["No throttles were used #{@period}."] if events.empty?
-    ["Throttles used #{@period}:"] + events.group_by(&:key).map do |key, events_of_key|
-      "  #{key.inspect}: #{summarize(events_of_key)}"
-    end
-  end
-
-  def summarize(events)
-    events.group_by(&:type).map do |type, matching|
-      (type == :blocked) ? "found blocked #{format_times(matching.length)}" : "#{type} #{format_calls(matching)}"
-    end.join("; ")
+    ["Throttles used #{@period}:"] + Pecorino::TestAssertions::Usage.new(@adapter, events).lines
   end
 
   def format_calls(events)
-    events.map { |event| format_tokens(event.n_tokens) }.tally.map { |tokens, count| "#{tokens} (#{format_times(count)})" }.join(", ")
+    Pecorino::TestAssertions::Usage.format_calls(events)
   end
 
   def format_tokens(n_tokens)
-    number = (n_tokens == n_tokens.to_i) ? n_tokens.to_i : n_tokens.to_f.round(6)
-    "#{number} #{(number == 1) ? "token" : "tokens"}"
+    Pecorino::TestAssertions::Usage.format_tokens(n_tokens)
   end
 
   def format_times(count)
-    (count == 1) ? "once" : "#{count} times"
+    Pecorino::TestAssertions::Usage.format_times(count)
   end
 end
