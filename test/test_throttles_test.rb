@@ -112,36 +112,95 @@ class TestThrottlesTest < ActiveSupport::TestCase
   end
 
   test "works for leaky buckets without a throttle" do
-    test_pecorino.freeze_time!
     bucket = Pecorino::LeakyBucket.new(key: "uploads", capacity: 4, leak_rate: 1)
     assert_throttle_incremented(key: "uploads", requested: 3) { bucket.fillup(3) }
     assert_throttle_incremented(key: "uploads", requested: 1) { bucket.fillup_conditionally(1) }
     assert_equal ["uploads"], test_pecorino.throttles_touched { bucket.able_to_accept?(1) }.keys
 
     handle = test_pecorino.throttles_touched.sole
-    assert_predicate handle, :full?
+    assert_equal 4, handle.level
     refute_predicate handle, :blocked?
     refute_throttled(key: "uploads")
+    assert_throttle_filled(key: "uploads")
     refute_throttle_incremented(key: "uploads") { bucket.fillup_conditionally(1) }
 
     test_pecorino.travel!(1)
-    refute_predicate handle, :full?
     assert_equal 3, handle.level
+    assert_throttle_filled(key: "uploads") # Not anymore, but it was
     test_pecorino.travel!(3)
     assert_throttled_after(4, key: "uploads") { bucket.fillup_conditionally(1) }
 
     test_pecorino.fill!(key: "uploads", leaving: 1)
     assert_predicate bucket.fillup_conditionally(1), :accepted?
     refute_predicate bucket.fillup_conditionally(1), :accepted?
-    assert_predicate bucket.state, :full?
+    assert_equal 4, handle.level
   end
 
   test "explains that a plain fillup does not refuse anything" do
     bucket = Pecorino::LeakyBucket.new(key: "uploads", capacity: 2, leak_rate: 0.001)
     message = assert_raises(Minitest::Assertion) { assert_throttled_after(2) { bucket.fillup(1) } }.message
-    assert_match(/`LeakyBucket#fillup` never refuses, check for `full\?`.*"uploads": accepted 1 token \(3 times\); overflowed once/m, message)
+    assert_match(/`LeakyBucket#fillup` never refuses, for that check whether it has been filled.*"uploads": accepted 1 token \(3 times\); overflowed once/m, message)
     message = assert_raises(Minitest::Assertion) { assert_throttled(key: bucket) }.message
-    assert_match(/A `LeakyBucket` never does, check for `full\?`/, message)
+    assert_match(/A `LeakyBucket` never does, for that check whether it has been filled/, message)
+  end
+
+  test "assert_throttle_filled does not depend on how quickly the bucket leaks or how slow the test is" do
+    [0.000001, 0.1, 1000].each do |leak_rate|
+      bucket = Pecorino::LeakyBucket.new(key: "rate #{leak_rate}", capacity: 5, leak_rate: leak_rate)
+      refute_throttle_filled(key: bucket) { 4.times { sleep(0.001) && bucket.fillup(1) } }
+      assert_equal :result, assert_throttle_filled(key: bucket) { sleep(0.001) && bucket.fillup(1) && :result }
+      sleep(0.006)
+      assert_throttle_filled(key: /\Arate/)
+      assert_equal 5, test_pecorino.throttles_touched(key: bucket).sole.level
+    end
+  end
+
+  test "assert_throttle_filled takes into account that the test has moved the time" do
+    bucket = Pecorino::LeakyBucket.new(key: "a", capacity: 5, leak_rate: 1)
+    [
+      ->(duration) { test_pecorino.travel!(duration) },
+      ->(duration) { travel(duration, with_usec: true) },
+      ->(duration) {
+        freeze_time(with_usec: true)
+        sleep 0.01
+        travel(duration, with_usec: true)
+      }
+    ].each do |move|
+      test_pecorino.clear!
+      bucket.fillup(4)
+      move.call(2)
+      refute_throttle_filled(key: "a") { bucket.fillup(2) }
+      assert_throttle_filled(key: "a") { bucket.fillup(1) }
+      travel_back
+    end
+  end
+
+  test "assert_throttle_filled only counts what has been accepted" do
+    test_pecorino.fill!(key: "a", leaving: 1)
+    refute_throttle_filled(key: "a") { throttle("a").request(2) }
+    test_pecorino.fill!(key: "b", leaving: 1)
+    sleep 0.002
+    assert_throttle_filled(key: "b") { throttle("b").request }
+    refute_throttle_filled(key: "b") { throttle("b").request }
+
+    message = assert_raises(Minitest::Assertion) { assert_throttle_filled(key: "b") { throttle("b").request } }.message
+    assert_match(/Expected throttle "b" to fill up in the block, but it did not.\nNothing was added to it/, message)
+    3.times { throttle("c").request }
+    message = assert_raises(Minitest::Assertion) { assert_throttle_filled(key: "c") }.message
+    assert_match(/The highest level of "c" was 3 of 4.\nThrottles used/, message)
+    message = assert_raises(Minitest::Assertion) { refute_throttle_filled(key: "b") }.message
+    assert_match(/Expected throttle "b" not to fill up during this test, but it did/, message)
+    assert_raises(Minitest::Assertion) { assert_throttle_filled(key: test_pecorino.throttles_touched) }
+    assert_match(/Is there a typo/, assert_raises(Minitest::Assertion) { refute_throttle_filled(key: "typo") }.message)
+    assert_raises(ArgumentError) { assert_throttle_filled(key: nil) }
+  end
+
+  test "fill! leaks if the time gets moved by less than it was frozen for" do
+    freeze_time
+    test_pecorino.fill!(key: "a")
+    sleep 0.03
+    travel(0.02, with_usec: true)
+    assert_predicate Pecorino::LeakyBucket.new(key: "a", capacity: 4, leak_rate: 100).fillup_conditionally(1), :accepted?
   end
 
   test "clear! forgets the fills" do

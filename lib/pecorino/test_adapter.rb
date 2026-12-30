@@ -19,9 +19,11 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
   private_constant :SECOND, :CLOCK_RESOLUTION, :CLOCK_SLACK, :MAX_CLOCK_READ_DURATION, :CLOCK_GETTIME
 
   # @api private
-  Event = Struct.new(:number, :type, :key, :n_tokens, :barely)
-  Fill = Struct.new(:number, :subject, :leaving, :time, :filled_at)
-  private_constant :Fill
+  Event = Struct.new(:number, :type, :key, :n_tokens, :barely, :level, :filled)
+  Fill = Struct.new(:number, :subject, :leaving, :time, :travelled)
+  # The `steady_level` only leaks when the test moves the time, and not because the test takes time
+  Bucket = Struct.new(:number, :level, :time, :empty_at, :steady_level, :travelled)
+  private_constant :Fill, :Bucket
 
   def initialize
     @mutex = Mutex.new # System tests run the application in a separate thread
@@ -34,6 +36,7 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
     @events = []
     @last_event_number = 0
     @moved_by = @ahead_by = 0 # What the test has done to Time.now, and what that means for the throttles
+    @travelled = 0 # How far the test has moved the time, without the time that has passed by itself
     follow_time
   end
 
@@ -63,9 +66,8 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
   def fill!(key: nil, leaving: 0)
     subject = Pecorino::TestAssertions::Subject.new(self, key)
     @mutex.synchronize do
-      # Has to be read first, so that a delay between the two does not look like the test moving the time
-      filled_at = monotonic_time
-      @fills << Fill.new(next_number, subject, leaving, now, filled_at)
+      t = now
+      @fills << Fill.new(next_number, subject, leaving, t, travelled)
     end
     nil
   end
@@ -125,11 +127,11 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
   def add_tokens(key:, capacity:, leak_rate:, n_tokens:)
     @mutex.synchronize do
       t = now
-      requested_level = level_after_leak(key, capacity, leak_rate, t) + n_tokens
-      level = requested_level.clamp(0.0, capacity.to_f)
-      store_level(key, level, leak_rate, t)
-      record(n_tokens.positive? ? :accepted : :checked, key, n_tokens)
-      record(:overflowed, key) if tidy(requested_level) > tidy(capacity)
+      level = (level_after_leak(key, capacity, leak_rate, t) + n_tokens).clamp(0.0, capacity.to_f)
+      steady_level = steady_level(key)
+      store_level(key, level, leak_rate, t, steady_level + n_tokens)
+      record_fillup(key, n_tokens)
+      record(:overflowed, key) if tidy(steady_level + n_tokens) > tidy(capacity)
       level_and_full(level, capacity)
     end
   end
@@ -144,8 +146,8 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
         return [*level_and_full(level_before, capacity), false]
       end
 
-      store_level(key, level, leak_rate, t)
-      record(n_tokens.positive? ? :accepted : :checked, key, n_tokens)
+      store_level(key, level, leak_rate, t, steady_level(key) + n_tokens)
+      record_fillup(key, n_tokens)
       [*level_and_full(level, capacity), true]
     end
   end
@@ -175,7 +177,7 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
       t = now
       @blocks.delete_if { |_key, (blocked_until, _set_at)| blocked_until < t }
       # Without the bucket a `fill!` from before its last use would apply again
-      @buckets.delete_if { |_key, (_level, _last_touched_at, empty_at)| empty_at < t } if @fills.empty?
+      @buckets.delete_if { |key, bucket| bucket.empty_at < t && steady_level(key).zero? } if @fills.empty?
     end
   end
 
@@ -205,8 +207,8 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
   # @api private
   def level_of(key)
     @mutex.synchronize do
-      capacity, leak_rate = @limits[key]
-      level_and_full(level_after_leak(key, capacity, leak_rate, now), capacity).first if capacity
+      now # To notice if the time was moved
+      steady_level(key) if @limits.key?(key)
     end
   end
 
@@ -243,6 +245,13 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
     @events << Event.new(next_number, type, key.to_s, n_tokens, barely)
   end
 
+  def record_fillup(key, n_tokens)
+    return record(:checked, key, n_tokens) unless n_tokens.positive?
+    event = record(:accepted, key, n_tokens).last
+    event.level = @buckets.fetch(key.to_s).steady_level
+    event.filled = event.level >= tidy(@limits.fetch(key.to_s).first)
+  end
+
   def next_number
     @last_event_number += 1
   end
@@ -255,6 +264,11 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
     (@frozen_at || follow_time) + @offset
   end
 
+  # Only up to date after calling `now`
+  def travelled
+    @travelled + @offset
+  end
+
   # Returns the monotonic time, moved by as much as `Time.now` has been moved in the test. Real changes of the wall clock affect
   # both `Time.now` and CLOCK_REALTIME, so the difference between the two is what the test has done.
   def follow_time
@@ -265,7 +279,7 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
     @frozen = frozen_at?(wall)
     moved_by = (wall - real_after - CLOCK_SLACK)..(wall - real_before + CLOCK_SLACK)
     if !@frozen && moved_by.cover?(0)
-      @moved_by = @ahead_by = 0
+      @moved_by = @ahead_by = @travelled = 0
       time = monotonic
     elsif !@frozen && moved_by.cover?(@moved_by)
       # Moved but still ticking, like with Timecop.travel. Measuring the difference anew every time would make our time jitter
@@ -274,9 +288,12 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
       moved_by = wall - ((real_before + real_after) / 2)
       time = if was_frozen
         # The new time is based on the frozen one, which knows nothing of what the real clock did in the meantime
+        @travelled += wall - @last_wall
         @last_time + (wall - @last_wall)
       else
-        restore_precision(wall, monotonic + @ahead_by + (moved_by - @moved_by))
+        jump = moved_by - @moved_by
+        @travelled += jump unless (-lost_precision(wall)..CLOCK_SLACK).cover?(jump) # Just freezing the time is not travelling
+        restore_precision(wall, monotonic + @ahead_by + jump)
       end
       @moved_by = moved_by
       @ahead_by = time - monotonic
@@ -288,8 +305,11 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
 
   # Rails cuts off the fraction of the second, so freezing would send us back in time
   def restore_precision(wall, time)
-    lost_precision = (wall % SECOND).zero? ? SECOND : (CLOCK_SLACK * 10)
-    (@last_time && (time...(time + lost_precision)).cover?(@last_time)) ? @last_time : time
+    (@last_time && (time...(time + lost_precision(wall))).cover?(@last_time)) ? @last_time : time
+  end
+
+  def lost_precision(wall)
+    (wall % SECOND).zero? ? SECOND : (CLOCK_SLACK * 10)
   end
 
   def frozen_at?(wall)
@@ -332,25 +352,48 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
 
   def level_after_leak(key, capacity, leak_rate, t)
     @limits[key.to_s] = [capacity, leak_rate]
-    level, last_touched_at, _empty_at, number = @buckets[key.to_s]
-    fill = @fills.reverse_each.find { |candidate| candidate.subject.match?(key.to_s) }
-    fill = nil if fill && number && number > fill.number
-
-    if fill
+    bucket = @buckets[key.to_s]
+    if (fill = fill_for(key))
       level = capacity - fill.leaving
-      elapsed = t - fill.time
-      elapsed = 0 if elapsed <= monotonic_time - fill.filled_at + CLOCK_SLACK
-    elsif level
-      elapsed = t - last_touched_at
+      elapsed = (travelled - fill.travelled > CLOCK_SLACK) ? t - fill.time : 0
+    elsif bucket
+      level = bucket.level
+      elapsed = t - bucket.time
     else
       return 0.0
     end
+    leak(level, elapsed, leak_rate)
+  end
+
+  # Needs the limits, so only call it after `level_after_leak`
+  def steady_level(key)
+    capacity, leak_rate = @limits.fetch(key.to_s)
+    bucket = @buckets[key.to_s]
+    if (fill = fill_for(key))
+      leak(capacity - fill.leaving, travelled - fill.travelled, leak_rate)
+    elsif bucket
+      leak(bucket.steady_level, travelled - bucket.travelled, leak_rate)
+    else
+      0.0
+    end
+  end
+
+  # The last `fill!` which applies, unless the throttle was used since
+  def fill_for(key)
+    fill = @fills.reverse_each.find { |candidate| candidate.subject.match?(key.to_s) }
+    bucket = @buckets[key.to_s]
+    fill unless fill && bucket && bucket.number > fill.number
+  end
+
+  def leak(level, elapsed, leak_rate)
     elapsed = [elapsed, 0].max # Time may go backwards, and the bucket must not fill up from that
     tidy([level - (elapsed.fdiv(SECOND) * leak_rate), 0.0].max)
   end
 
-  def store_level(key, level, leak_rate, t)
-    @buckets[key.to_s] = [tidy(level), t, t + nanoseconds(level / leak_rate), next_number]
+  def store_level(key, level, leak_rate, t, steady_level)
+    capacity, _ = @limits.fetch(key.to_s)
+    steady_level = tidy(steady_level.clamp(0.0, capacity.to_f))
+    @buckets[key.to_s] = Bucket.new(next_number, tidy(level), t, t + nanoseconds(level / leak_rate), steady_level, travelled)
   end
 
   def level_and_full(level, capacity)

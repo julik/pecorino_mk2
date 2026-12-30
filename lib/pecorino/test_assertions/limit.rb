@@ -50,7 +50,7 @@ class Pecorino::TestAssertions::Limit
     times = Pecorino::TestAssertions::Usage.format_times(@n_times)
     usage = Pecorino::TestAssertions::Usage.new(@adapter, @adapter.events).lines
     usage = usage.any? ? ["Throttles used during this test:", *usage] : ["No throttles were used during this test."]
-    hint = "`LeakyBucket#fillup` never refuses, check for `full?` in `test_pecorino.throttles_touched` instead." if overflowed?
+    hint = "`LeakyBucket#fillup` never refuses, for that check whether it has been filled." if overflowed?
     @failure_message = ["Expected #{@subject.name} to accept the call #{times} and to refuse the next one, #{reality}", *hint, *usage].join("\n")
     false
   end

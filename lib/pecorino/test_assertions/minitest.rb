@@ -69,6 +69,36 @@ module Pecorino::TestAssertions::Minitest
     result
   end
 
+  # Asserts that the throttle or bucket got full at some point, even if it has leaked since. The time your test takes does not matter,
+  # 5 tokens will fill a bucket with the capacity of 5 no matter how far apart they are - unless the test moves the time.
+  #
+  # @example
+  #   assert_throttle_filled(key: "uploads") { 5.times { upload(file) } }
+  # @param key[String, Regexp, Pecorino::Throttle, Pecorino::LeakyBucket, Pecorino::TestThrottles] the throttle
+  # @yield if a block is given only the tokens added in the block can fill it, but what was there before still counts
+  # @return [Object] the return value of the block
+  def assert_throttle_filled(key:, &block)
+    raise ArgumentError, "key must not be nil" if key.nil?
+    filling = Pecorino::TestAssertions::Filling.new(test_pecorino, key: key)
+    result = filling.during(&block) if block
+    assert(filling.expected?, -> { filling.failure_message })
+    result
+  end
+
+  # Asserts that the throttle or bucket did not get full at any point. It has to be used somewhere in the test, same as with
+  # {#refute_throttle_incremented}
+  #
+  # @param key[String, Regexp, Pecorino::Throttle, Pecorino::LeakyBucket, Pecorino::TestThrottles] the throttle
+  # @yield if a block is given only the tokens added in the block can fill it, but what was there before still counts
+  # @return [Object] the return value of the block
+  def refute_throttle_filled(key:, &block)
+    raise ArgumentError, "key must not be nil" if key.nil?
+    filling = Pecorino::TestAssertions::Filling.new(test_pecorino, key: key)
+    result = filling.during(&block) if block
+    assert(filling.refuted?, -> { filling.failure_message_when_negated })
+    result
+  end
+
   # Asserts that the throttle is blocked at the moment
   #
   # @example

@@ -1256,6 +1256,12 @@ SQL
     end
     def record(type, key, n_tokens = nil, barely: false); end
 
+    # sord omit - no YARD type given for "key", using untyped
+    # sord omit - no YARD type given for "n_tokens", using untyped
+    # sord omit - no YARD return type given, using untyped
+    sig { params(key: T.untyped, n_tokens: T.untyped).returns(T.untyped) }
+    def record_fillup(key, n_tokens); end
+
     # sord omit - no YARD return type given, using untyped
     sig { returns(T.untyped) }
     def next_number; end
@@ -1269,6 +1275,11 @@ SQL
     def now; end
 
     # sord omit - no YARD return type given, using untyped
+    # Only up to date after calling `now`
+    sig { returns(T.untyped) }
+    def travelled; end
+
+    # sord omit - no YARD return type given, using untyped
     # Returns the monotonic time, moved by as much as `Time.now` has been moved in the test. Real changes of the wall clock affect
     # both `Time.now` and CLOCK_REALTIME, so the difference between the two is what the test has done.
     sig { returns(T.untyped) }
@@ -1280,6 +1291,11 @@ SQL
     # Rails cuts off the fraction of the second, so freezing would send us back in time
     sig { params(wall: T.untyped, time: T.untyped).returns(T.untyped) }
     def restore_precision(wall, time); end
+
+    # sord omit - no YARD type given for "wall", using untyped
+    # sord omit - no YARD return type given, using untyped
+    sig { params(wall: T.untyped).returns(T.untyped) }
+    def lost_precision(wall); end
 
     # sord omit - no YARD type given for "wall", using untyped
     sig { params(wall: T.untyped).returns(T::Boolean) }
@@ -1320,19 +1336,40 @@ SQL
     def level_after_leak(key, capacity, leak_rate, t); end
 
     # sord omit - no YARD type given for "key", using untyped
+    # sord omit - no YARD return type given, using untyped
+    # Needs the limits, so only call it after `level_after_leak`
+    sig { params(key: T.untyped).returns(T.untyped) }
+    def steady_level(key); end
+
+    # sord omit - no YARD type given for "key", using untyped
+    # sord omit - no YARD return type given, using untyped
+    # The last `fill!` which applies, unless the throttle was used since
+    sig { params(key: T.untyped).returns(T.untyped) }
+    def fill_for(key); end
+
+    # sord omit - no YARD type given for "level", using untyped
+    # sord omit - no YARD type given for "elapsed", using untyped
+    # sord omit - no YARD type given for "leak_rate", using untyped
+    # sord omit - no YARD return type given, using untyped
+    sig { params(level: T.untyped, elapsed: T.untyped, leak_rate: T.untyped).returns(T.untyped) }
+    def leak(level, elapsed, leak_rate); end
+
+    # sord omit - no YARD type given for "key", using untyped
     # sord omit - no YARD type given for "level", using untyped
     # sord omit - no YARD type given for "leak_rate", using untyped
     # sord omit - no YARD type given for "t", using untyped
+    # sord omit - no YARD type given for "steady_level", using untyped
     # sord omit - no YARD return type given, using untyped
     sig do
       params(
         key: T.untyped,
         level: T.untyped,
         leak_rate: T.untyped,
-        t: T.untyped
+        t: T.untyped,
+        steady_level: T.untyped
       ).returns(T.untyped)
     end
-    def store_level(key, level, leak_rate, t); end
+    def store_level(key, level, leak_rate, t, steady_level); end
 
     # sord omit - no YARD type given for "level", using untyped
     # sord omit - no YARD type given for "capacity", using untyped
@@ -1367,6 +1404,14 @@ SQL
       # Returns the value of attribute barely
       sig { returns(Object) }
       attr_accessor :barely
+
+      # Returns the value of attribute level
+      sig { returns(Object) }
+      attr_accessor :level
+
+      # Returns the value of attribute filled
+      sig { returns(Object) }
+      attr_accessor :filled
     end
 
     class Fill < Struct
@@ -1386,9 +1431,36 @@ SQL
       sig { returns(Object) }
       attr_accessor :time
 
-      # Returns the value of attribute filled_at
+      # Returns the value of attribute travelled
       sig { returns(Object) }
-      attr_accessor :filled_at
+      attr_accessor :travelled
+    end
+
+    # The `steady_level` only leaks when the test moves the time, and not because the test takes time
+    class Bucket < Struct
+      # Returns the value of attribute number
+      sig { returns(Object) }
+      attr_accessor :number
+
+      # Returns the value of attribute level
+      sig { returns(Object) }
+      attr_accessor :level
+
+      # Returns the value of attribute time
+      sig { returns(Object) }
+      attr_accessor :time
+
+      # Returns the value of attribute empty_at
+      sig { returns(Object) }
+      attr_accessor :empty_at
+
+      # Returns the value of attribute steady_level
+      sig { returns(Object) }
+      attr_accessor :steady_level
+
+      # Returns the value of attribute travelled
+      sig { returns(Object) }
+      attr_accessor :travelled
     end
   end
 
@@ -1404,13 +1476,12 @@ SQL
     sig { returns(T.nilable(Numeric)) }
     def capacity; end
 
-    # _@return_ — the current level, or nil if the capacity is not known
+    # The current level. It only leaks when the test moves the time, and not because the test takes time - so it can be higher than
+    # the `level` from the state of the bucket. If you want to know whether something has filled it use `assert_throttle_filled`
+    # 
+    # _@return_ — nil if the capacity is not known
     sig { returns(T.nilable(Float)) }
     def level; end
-
-    # _@return_ — whether the bucket is full. A full throttle only becomes blocked with the next request.
-    sig { returns(T::Boolean) }
-    def full?; end
 
     # _@return_ — always false for a {Pecorino::LeakyBucket}, since only throttles have a block
     sig { returns(T::Boolean) }
@@ -1678,6 +1749,17 @@ SQL
       def increment_any_throttles; end
 
       # sord omit - no YARD return type given, using untyped
+      # Checks that the throttle or bucket got full at some point in the block, even if it has leaked since
+      # 
+      # _@param_ `key` — the throttle
+      # 
+      # ```ruby
+      # expect { 5.times { upload(file) } }.to fill_throttle("uploads")
+      # ```
+      sig { params(key: T.any(String, Regexp, Pecorino::Throttle, Pecorino::LeakyBucket, Pecorino::TestThrottles)).returns(T.untyped) }
+      def fill_throttle(key); end
+
+      # sord omit - no YARD return type given, using untyped
       # Checks that the block can be called that many times, and gets refused the next time. The time stands still for the throttles meanwhile,
       # so it does not matter how long the calls take. If the refused call raises, the error gets rescued.
       # 
@@ -1785,6 +1867,55 @@ SQL
       # sord omit - no YARD return type given, using untyped
       sig { params(seconds: T.untyped).returns(T.untyped) }
       def format_seconds(seconds); end
+    end
+
+    # Checks whether a throttle got full at some point. This gets recorded with every fillup and disregards what has leaked out because
+    # the test takes time - otherwise 5 calls would practically never fill a bucket with the capacity of 5.
+    # 
+    # @api private
+    class Filling
+      # sord omit - no YARD type given for "adapter", using untyped
+      # sord omit - no YARD type given for "key:", using untyped
+      sig { params(adapter: T.untyped, key: T.untyped).void }
+      def initialize(adapter, key:); end
+
+      # sord omit - no YARD return type given, using untyped
+      sig { returns(T.untyped) }
+      def during; end
+
+      sig { returns(T::Boolean) }
+      def expected?; end
+
+      sig { returns(T::Boolean) }
+      def refuted?; end
+
+      # sord omit - no YARD return type given, using untyped
+      sig { returns(T.untyped) }
+      def failure_message; end
+
+      # sord omit - no YARD return type given, using untyped
+      sig { returns(T.untyped) }
+      def failure_message_when_negated; end
+
+      # sord omit - no YARD return type given, using untyped
+      sig { returns(T.untyped) }
+      def events; end
+
+      # sord omit - no YARD return type given, using untyped
+      sig { returns(T.untyped) }
+      def accepted; end
+
+      # sord omit - no YARD return type given, using untyped
+      sig { returns(T.untyped) }
+      def highest_levels; end
+
+      # sord omit - no YARD return type given, using untyped
+      sig { returns(T.untyped) }
+      def reason; end
+
+      # sord omit - no YARD return type given, using untyped
+      sig { returns(T.untyped) }
+      def usage; end
     end
 
     # Finds out which throttle is meant, and describes what has happened to the others
@@ -1897,6 +2028,28 @@ SQL
       # ```
       sig { params(block: T.untyped).returns(Object) }
       def refute_any_throttles_incremented(&block); end
+
+      # Asserts that the throttle or bucket got full at some point, even if it has leaked since. The time your test takes does not matter,
+      # 5 tokens will fill a bucket with the capacity of 5 no matter how far apart they are - unless the test moves the time.
+      # 
+      # _@param_ `key` — the throttle
+      # 
+      # _@return_ — the return value of the block
+      # 
+      # ```ruby
+      # assert_throttle_filled(key: "uploads") { 5.times { upload(file) } }
+      # ```
+      sig { params(key: T.any(String, Regexp, Pecorino::Throttle, Pecorino::LeakyBucket, Pecorino::TestThrottles), block: T.untyped).returns(Object) }
+      def assert_throttle_filled(key:, &block); end
+
+      # Asserts that the throttle or bucket did not get full at any point. It has to be used somewhere in the test, same as with
+      # {#refute_throttle_incremented}
+      # 
+      # _@param_ `key` — the throttle
+      # 
+      # _@return_ — the return value of the block
+      sig { params(key: T.any(String, Regexp, Pecorino::Throttle, Pecorino::LeakyBucket, Pecorino::TestThrottles), block: T.untyped).returns(Object) }
+      def refute_throttle_filled(key:, &block); end
 
       # sord duck - #to_f looks like a duck type, replacing with untyped
       # Asserts that the throttle is blocked at the moment
@@ -2055,6 +2208,45 @@ SQL
         sig { params(pecorino_note: T.untyped).returns(T.untyped) }
         attr_writer :pecorino_note
       end
+    end
+
+    # @api private
+    class FillThrottle
+      # sord omit - no YARD type given for "adapter", using untyped
+      # sord omit - no YARD type given for "key", using untyped
+      sig { params(adapter: T.untyped, key: T.untyped).void }
+      def initialize(adapter, key); end
+
+      # sord omit - no YARD type given for "block", using untyped
+      sig { params(block: T.untyped).returns(T::Boolean) }
+      def matches?(block); end
+
+      # sord omit - no YARD type given for "block", using untyped
+      sig { params(block: T.untyped).returns(T::Boolean) }
+      def does_not_match?(block); end
+
+      sig { returns(T::Boolean) }
+      def supports_block_expectations?; end
+
+      sig { returns(T::Boolean) }
+      def supports_value_expectations?; end
+
+      # sord omit - no YARD return type given, using untyped
+      sig { returns(T.untyped) }
+      def description; end
+
+      # sord omit - no YARD return type given, using untyped
+      sig { returns(T.untyped) }
+      def failure_message; end
+
+      # sord omit - no YARD return type given, using untyped
+      sig { returns(T.untyped) }
+      def failure_message_when_negated; end
+
+      # sord omit - no YARD type given for "block", using untyped
+      # sord omit - no YARD return type given, using untyped
+      sig { params(block: T.untyped).returns(T.untyped) }
+      def run(block); end
     end
 
     # @api private

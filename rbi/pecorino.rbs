@@ -984,6 +984,11 @@ module Pecorino
                   ?barely: untyped
                 ) -> untyped
 
+    # sord omit - no YARD type given for "key", using untyped
+    # sord omit - no YARD type given for "n_tokens", using untyped
+    # sord omit - no YARD return type given, using untyped
+    def record_fillup: (untyped key, untyped n_tokens) -> untyped
+
     # sord omit - no YARD return type given, using untyped
     def next_number: () -> untyped
 
@@ -992,6 +997,10 @@ module Pecorino
 
     # sord omit - no YARD return type given, using untyped
     def now: () -> untyped
+
+    # sord omit - no YARD return type given, using untyped
+    # Only up to date after calling `now`
+    def travelled: () -> untyped
 
     # sord omit - no YARD return type given, using untyped
     # Returns the monotonic time, moved by as much as `Time.now` has been moved in the test. Real changes of the wall clock affect
@@ -1003,6 +1012,10 @@ module Pecorino
     # sord omit - no YARD return type given, using untyped
     # Rails cuts off the fraction of the second, so freezing would send us back in time
     def restore_precision: (untyped wall, untyped time) -> untyped
+
+    # sord omit - no YARD type given for "wall", using untyped
+    # sord omit - no YARD return type given, using untyped
+    def lost_precision: (untyped wall) -> untyped
 
     # sord omit - no YARD type given for "wall", using untyped
     def frozen_at?: (untyped wall) -> bool
@@ -1035,15 +1048,33 @@ module Pecorino
                           ) -> untyped
 
     # sord omit - no YARD type given for "key", using untyped
+    # sord omit - no YARD return type given, using untyped
+    # Needs the limits, so only call it after `level_after_leak`
+    def steady_level: (untyped key) -> untyped
+
+    # sord omit - no YARD type given for "key", using untyped
+    # sord omit - no YARD return type given, using untyped
+    # The last `fill!` which applies, unless the throttle was used since
+    def fill_for: (untyped key) -> untyped
+
+    # sord omit - no YARD type given for "level", using untyped
+    # sord omit - no YARD type given for "elapsed", using untyped
+    # sord omit - no YARD type given for "leak_rate", using untyped
+    # sord omit - no YARD return type given, using untyped
+    def leak: (untyped level, untyped elapsed, untyped leak_rate) -> untyped
+
+    # sord omit - no YARD type given for "key", using untyped
     # sord omit - no YARD type given for "level", using untyped
     # sord omit - no YARD type given for "leak_rate", using untyped
     # sord omit - no YARD type given for "t", using untyped
+    # sord omit - no YARD type given for "steady_level", using untyped
     # sord omit - no YARD return type given, using untyped
     def store_level: (
                        untyped key,
                        untyped level,
                        untyped leak_rate,
-                       untyped t
+                       untyped t,
+                       untyped steady_level
                      ) -> untyped
 
     # sord omit - no YARD type given for "level", using untyped
@@ -1072,6 +1103,12 @@ module Pecorino
 
       # Returns the value of attribute barely
       attr_accessor barely: Object
+
+      # Returns the value of attribute level
+      attr_accessor level: Object
+
+      # Returns the value of attribute filled
+      attr_accessor filled: Object
     end
 
     class Fill < Struct
@@ -1087,8 +1124,29 @@ module Pecorino
       # Returns the value of attribute time
       attr_accessor time: Object
 
-      # Returns the value of attribute filled_at
-      attr_accessor filled_at: Object
+      # Returns the value of attribute travelled
+      attr_accessor travelled: Object
+    end
+
+    # The `steady_level` only leaks when the test moves the time, and not because the test takes time
+    class Bucket < Struct
+      # Returns the value of attribute number
+      attr_accessor number: Object
+
+      # Returns the value of attribute level
+      attr_accessor level: Object
+
+      # Returns the value of attribute time
+      attr_accessor time: Object
+
+      # Returns the value of attribute empty_at
+      attr_accessor empty_at: Object
+
+      # Returns the value of attribute steady_level
+      attr_accessor steady_level: Object
+
+      # Returns the value of attribute travelled
+      attr_accessor travelled: Object
     end
   end
 
@@ -1102,11 +1160,11 @@ module Pecorino
     # _@return_ — nil if the throttle was blocked every time, as the capacity is not looked at then
     def capacity: () -> Numeric?
 
-    # _@return_ — the current level, or nil if the capacity is not known
+    # The current level. It only leaks when the test moves the time, and not because the test takes time - so it can be higher than
+    # the `level` from the state of the bucket. If you want to know whether something has filled it use `assert_throttle_filled`
+    # 
+    # _@return_ — nil if the capacity is not known
     def level: () -> Float?
-
-    # _@return_ — whether the bucket is full. A full throttle only becomes blocked with the next request.
-    def full?: () -> bool
 
     # _@return_ — always false for a {Pecorino::LeakyBucket}, since only throttles have a block
     def blocked?: () -> bool
@@ -1332,6 +1390,16 @@ module Pecorino
       def increment_any_throttles: () -> untyped
 
       # sord omit - no YARD return type given, using untyped
+      # Checks that the throttle or bucket got full at some point in the block, even if it has leaked since
+      # 
+      # _@param_ `key` — the throttle
+      # 
+      # ```ruby
+      # expect { 5.times { upload(file) } }.to fill_throttle("uploads")
+      # ```
+      def fill_throttle: ((String | Regexp | Pecorino::Throttle | Pecorino::LeakyBucket | Pecorino::TestThrottles) key) -> untyped
+
+      # sord omit - no YARD return type given, using untyped
       # Checks that the block can be called that many times, and gets refused the next time. The time stands still for the throttles meanwhile,
       # so it does not matter how long the calls take. If the refused call raises, the error gets rescued.
       # 
@@ -1420,6 +1488,44 @@ module Pecorino
       # sord omit - no YARD type given for "seconds", using untyped
       # sord omit - no YARD return type given, using untyped
       def format_seconds: (untyped seconds) -> untyped
+    end
+
+    # Checks whether a throttle got full at some point. This gets recorded with every fillup and disregards what has leaked out because
+    # the test takes time - otherwise 5 calls would practically never fill a bucket with the capacity of 5.
+    # 
+    # @api private
+    class Filling
+      # sord omit - no YARD type given for "adapter", using untyped
+      # sord omit - no YARD type given for "key:", using untyped
+      def initialize: (untyped adapter, key: untyped) -> void
+
+      # sord omit - no YARD return type given, using untyped
+      def during: () -> untyped
+
+      def expected?: () -> bool
+
+      def refuted?: () -> bool
+
+      # sord omit - no YARD return type given, using untyped
+      def failure_message: () -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def failure_message_when_negated: () -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def events: () -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def accepted: () -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def highest_levels: () -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def reason: () -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def usage: () -> untyped
     end
 
     # Finds out which throttle is meant, and describes what has happened to the others
@@ -1513,6 +1619,26 @@ module Pecorino
       # refute_any_throttles_incremented { get "/" }
       # ```
       def refute_any_throttles_incremented: () -> Object
+
+      # Asserts that the throttle or bucket got full at some point, even if it has leaked since. The time your test takes does not matter,
+      # 5 tokens will fill a bucket with the capacity of 5 no matter how far apart they are - unless the test moves the time.
+      # 
+      # _@param_ `key` — the throttle
+      # 
+      # _@return_ — the return value of the block
+      # 
+      # ```ruby
+      # assert_throttle_filled(key: "uploads") { 5.times { upload(file) } }
+      # ```
+      def assert_throttle_filled: (key: (String | Regexp | Pecorino::Throttle | Pecorino::LeakyBucket | Pecorino::TestThrottles)) -> Object
+
+      # Asserts that the throttle or bucket did not get full at any point. It has to be used somewhere in the test, same as with
+      # {#refute_throttle_incremented}
+      # 
+      # _@param_ `key` — the throttle
+      # 
+      # _@return_ — the return value of the block
+      def refute_throttle_filled: (key: (String | Regexp | Pecorino::Throttle | Pecorino::LeakyBucket | Pecorino::TestThrottles)) -> Object
 
       # sord duck - #to_f looks like a duck type, replacing with untyped
       # Asserts that the throttle is blocked at the moment
@@ -1640,6 +1766,36 @@ module Pecorino
         # sord omit - no YARD type given for :pecorino_note, using untyped
         attr_writer pecorino_note: untyped
       end
+    end
+
+    # @api private
+    class FillThrottle
+      # sord omit - no YARD type given for "adapter", using untyped
+      # sord omit - no YARD type given for "key", using untyped
+      def initialize: (untyped adapter, untyped key) -> void
+
+      # sord omit - no YARD type given for "block", using untyped
+      def matches?: (untyped block) -> bool
+
+      # sord omit - no YARD type given for "block", using untyped
+      def does_not_match?: (untyped block) -> bool
+
+      def supports_block_expectations?: () -> bool
+
+      def supports_value_expectations?: () -> bool
+
+      # sord omit - no YARD return type given, using untyped
+      def description: () -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def failure_message: () -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def failure_message_when_negated: () -> untyped
+
+      # sord omit - no YARD type given for "block", using untyped
+      # sord omit - no YARD return type given, using untyped
+      def run: (untyped block) -> untyped
     end
 
     # @api private

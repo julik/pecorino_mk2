@@ -275,10 +275,9 @@ log_in_as "bob"
 assert_response :ok
 ```
 
-This is always a collection, so if there should be just one use `sole`. It is `Enumerable` and has `&`, `-`, `|`, `keys` and `fill!`. The throttles in it have a `key`, `capacity`, `level`, `full?`, `blocked?` and `fill!`, and they show what the throttle is like now:
+This is always a collection, so if there should be just one use `sole`. It is `Enumerable` and has `&`, `-`, `|`, `keys` and `fill!`. The throttles in it have a `key`, `capacity`, `level`, `blocked?` and `fill!`, and they show what the throttle is like now. The `level` only leaks when your test moves the time, and not because the test takes time. Once you have moved the time compare it using `assert_in_delta`:
 
 ```ruby
-freeze_time
 post "/refunded"
 assert_equal 0, test_pecorino.throttles_touched(key: /\Abudget:/).sole.level
 ```
@@ -287,18 +286,20 @@ Throttles which only got checked using `able_to_accept?` are included. A request
 
 ### Leaky buckets
 
-All of this works for a `LeakyBucket` without a `Throttle` as well - you fill them, find them and check their increments the same way, and `assert_throttled_after` works with `fillup_conditionally`. There is no block though, so `assert_throttled` does not apply. Look at `level` or `full?` instead:
+All of this works for a `LeakyBucket` without a `Throttle` as well, and `assert_throttled_after` works with `fillup_conditionally`. There is no block though, so `assert_throttled` does not apply. Check whether the bucket got filled instead:
 
 ```ruby
-bucket = test_pecorino.throttles_touched { upload(file) }.sole
-assert_predicate bucket, :full?
+assert_throttle_filled(key: "uploads") { 5.times { upload(file) } }
 ```
+
+Do not check for `state.full?` or `fillup(1).full?` in your tests. A bucket starts to leak right away, so even 5 consecutive calls of `fillup(1)` do not add up to 5.
 
 ### Assertions
 
 * `assert_throttled_after(5) { post "/login" }` checks that the block can be called 5 times, and gets refused the 6th time. The time stands still for the throttles during this, so it does not matter how slow your test is. If the refused call raises, the error gets rescued.
 * `assert_throttle_incremented(key:)` and `refute_throttle_incremented(key:)` check whether the throttle has accepted tokens in the block, or since the start of the test if there is no block. Requests which got refused do not count, tokens which have leaked out since do. A negative amount is not an increment, and does not undo one.
 * `refute_any_throttles_incremented` checks that there was no increment whatsoever.
+* `assert_throttle_filled(key:)` and `refute_throttle_filled(key:)` check whether the throttle got full at some point, no matter how much has leaked out since. How long your test takes makes no difference, only moving the time does.
 * `assert_throttled(key:, block_for:)` and `refute_throttled(key:)` check whether there is a block in effect right now. `block_for:` is how much longer it has to last, within a second. Note that `able_to_accept?` does not set a block, `request` and `request!` do.
 
 The `key:` can be a String, a Regexp, the throttle itself or a collection from `throttles_touched` - where all of the throttles have to match. If you use a String or a Regexp it has to match a throttle which was used at some point in the test, inside or outside of the block. Otherwise a typo in the key would make every `refute_` succeed. To check that something does not use a throttle at all, look at `throttles_touched`. If your calls cost more than one token use `requested:`, and to check the exact number of calls there is `times:`
@@ -316,6 +317,7 @@ With RSpec you get matchers instead:
 expect { post "/login" }.to increment_throttle("login:127.0.0.1")
 expect { wallet.withdraw(20) }.to increment_throttle("wallet").requesting(20).once
 expect { get "/" }.not_to increment_any_throttles
+expect { 5.times { upload(file) } }.to fill_throttle("uploads")
 expect("login:127.0.0.1").to be_throttled.for(1.hour)
 expect { post "/login" }.to be_throttled_after(5)
 ```
@@ -351,7 +353,7 @@ The throttles follow `travel_to`, `travel` and `freeze_time` from Rails and `Tim
 Leap seconds, NTP corrections and other changes of the system clock do not affect the throttles in your tests. A few things we can't solve for you:
 
 * Tests take time and the buckets leak meanwhile, so a bucket which leaks quickly may accept more than its capacity. If your test goes right up to the limit freeze the time first, or use `fill!` or `assert_throttled_after`.
-* `travel` and `travel_to` of Rails cut off the fraction of the second. If you travel by exactly `block_for` you may arrive just before the block ends. Use `travel(duration, with_usec: true)` or `test_pecorino.travel!`, and it will be exact.
+* `travel` and `travel_to` of Rails cut off the fraction of the second. If you travel by exactly `block_for` you may arrive just before the block ends. Buckets will also leak for up to a second less than you expect. Use `travel(duration, with_usec: true)` or `test_pecorino.travel!`, and it will be exact.
 * If the system clock changes after your test has replaced `Time.now`, but before anything has used Pecorino, that change looks the same as time travel.
 * `retry_after` and `blocked_until` are based on `Time.now`. If that changes between getting a `Throttle::State` and looking at it they will be off, and `test_pecorino.travel!` has no effect on a `State` you already hold.
 * You can run tests in parallel threads, and each of them will have its own throttles. This also works in threads started by the test. But if the tests share a server or a thread pool we can't tell which of them a request belongs to, and will raise. Rails and Timecop also change `Time.now` for all of the threads, so use `test_pecorino.travel!` there.

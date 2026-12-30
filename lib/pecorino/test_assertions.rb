@@ -16,5 +16,7 @@ module Pecorino::TestAssertions
   autoload :Increments, "pecorino/test_assertions/increments"
   autoload :Blocks, "pecorino/test_assertions/blocks"
   autoload :IncrementThrottle, "pecorino/test_assertions/increment_throttle"
+  autoload :Filling, "pecorino/test_assertions/filling"
+  autoload :FillThrottle, "pecorino/test_assertions/fill_throttle"
   autoload :BeThrottled, "pecorino/test_assertions/be_throttled"
 end

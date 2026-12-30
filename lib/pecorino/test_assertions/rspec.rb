@@ -26,6 +26,16 @@ module Pecorino::TestAssertions::RSpec
     Pecorino::TestAssertions::IncrementThrottle.new(test_pecorino, nil)
   end
 
+  # Checks that the throttle or bucket got full at some point in the block, even if it has leaked since
+  #
+  # @example
+  #   expect { 5.times { upload(file) } }.to fill_throttle("uploads")
+  # @param key[String, Regexp, Pecorino::Throttle, Pecorino::LeakyBucket, Pecorino::TestThrottles] the throttle
+  def fill_throttle(key)
+    raise ArgumentError, "key must not be nil" if key.nil?
+    Pecorino::TestAssertions::FillThrottle.new(test_pecorino, key)
+  end
+
   # Checks that the block can be called that many times, and gets refused the next time. The time stands still for the throttles meanwhile,
   # so it does not matter how long the calls take. If the refused call raises, the error gets rescued.
   #

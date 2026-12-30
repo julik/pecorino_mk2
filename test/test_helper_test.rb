@@ -170,11 +170,11 @@ class TestHelperTest < ActiveSupport::TestCase
   end
 
   test "works in a Rails application with RSpec" do
-    assert_host_passes(/15 examples, 0 failures/, "rspec", "rails_rspec.rb")
+    assert_host_passes(/16 examples, 0 failures/, "rspec", "rails_rspec.rb")
   end
 
   test "works with RSpec and without Rails" do
-    assert_host_passes(/13 examples, 0 failures/, "rspec", "plain_rspec.rb")
+    assert_host_passes(/14 examples, 0 failures/, "rspec", "plain_rspec.rb")
   end
 
   test "mentions refused requests with RSpec" do

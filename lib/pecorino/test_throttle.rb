@@ -17,14 +17,12 @@ class Pecorino::TestThrottle
     @adapter.capacity_of(key)
   end
 
-  # @return [Float, nil] the current level, or nil if the capacity is not known
+  # The current level. It only leaks when the test moves the time, and not because the test takes time - so it can be higher than
+  # the `level` from the state of the bucket. If you want to know whether something has filled it use `assert_throttle_filled`
+  #
+  # @return [Float, nil] nil if the capacity is not known
   def level
     @adapter.level_of(key)
-  end
-
-  # @return [Boolean] whether the bucket is full. A full throttle only becomes blocked with the next request.
-  def full?
-    !!(level && level >= capacity)
   end
 
   # @return [Boolean] always false for a {Pecorino::LeakyBucket}, since only throttles have a block

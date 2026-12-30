@@ -65,6 +65,13 @@ RSpec.describe "Pecorino matchers" do
     expect { expect { throttle.request }.not_to increment_throttle("login").requesting(1) }.to raise_error(ArgumentError)
   end
 
+  it "fill_throttle" do
+    bucket = Pecorino::LeakyBucket.new(key: "uploads", capacity: 3, leak_rate: 100)
+    expect { 2.times { bucket.fillup(1) } }.not_to fill_throttle("uploads")
+    expect { bucket.fillup(1) }.to fill_throttle("uploads")
+    expect { expect { bucket.fillup(-1) }.to fill_throttle("uploads") }.to raise_error(RSpec::Expectations::ExpectationNotMetError, /to fill up in the block, but it did not/)
+  end
+
   it "be_throttled" do
     expect(throttle).not_to be_throttled
     expect { expect("login").to be_throttled }.to raise_error(RSpec::Expectations::ExpectationNotMetError, /no throttle "login" during/)

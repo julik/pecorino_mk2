@@ -33,7 +33,7 @@ class Pecorino::TestAssertions::Blocks
     else
       "some of them are not"
     end
-    hint = "It was used, but only becomes blocked once `request` finds no room for the tokens. `able_to_accept?` does not block. A `LeakyBucket` never does, check for `full?` in `test_pecorino.throttles_touched` instead." if none? && @used_keys.any? { |key| @subject.match?(key) }
+    hint = "It was used, but only becomes blocked once `request` finds no room for the tokens. `able_to_accept?` does not block. A `LeakyBucket` never does, for that check whether it has been filled." if none? && @used_keys.any? { |key| @subject.match?(key) }
     ["#{expectation}, but #{reality}.", hint, @subject.suggestion(@remaining.keys), *blocks_in_effect].compact.join("\n")
   end
 
