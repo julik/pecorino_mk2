@@ -29,6 +29,8 @@ module ConcurrencyTestMethods
   end
 
   def in_processes
+    # The MySQL drivers may close the sockets of others when they garbage collect a connection inherited from the parent
+    ActiveRecord::Base.connection_handler.clear_all_connections!(:all)
     readers = N_PROCESSES.times.map do
       reader, writer = IO.pipe
       fork do
@@ -36,7 +38,7 @@ module ConcurrencyTestMethods
         result = begin
           yield(create_adapter)
         rescue => e
-          "#{e.class}: #{e.message}"
+          e.full_message(highlight: false)
         end
         writer.write(Marshal.dump(result))
         writer.close
