@@ -441,6 +441,10 @@ module Pecorino
 
       # sord omit - no YARD return type given, using untyped
       def blocked_until: (key: String) -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      # Rows which are locked are in use, so there is no point in waiting for them
+      def prune: () -> untyped
     end
   end
 

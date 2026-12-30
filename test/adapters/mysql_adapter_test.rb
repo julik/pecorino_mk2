@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
 require_relative "../test_helper"
-require_relative "database_adapter_test_methods"
+require_relative "server_database_test_methods"
 
 module MysqlAdapterTestMethods
-  include DatabaseAdapterTestMethods
+  include ServerDatabaseTestMethods
 
   def adapter_class
     Pecorino::Adapters::MysqlAdapter
@@ -25,18 +25,6 @@ module MysqlAdapterTestMethods
       assert_in_delta Time.now + 60, adapter.blocked_until(key: key), 1
     ensure
       connection.execute("SET time_zone = '+00:00'")
-    end
-  end
-
-  def test_pruning_does_not_deadlock_with_fillups
-    keys = 5.times.map { random_key }
-    in_processes do |adapter|
-      40.times do |n|
-        # These are deletable right away
-        adapter.add_tokens_conditionally(key: keys[n % 5], capacity: 1, leak_rate: 1000, n_tokens: 1)
-        adapter.set_block(key: keys[n % 5], block_for: 0.001)
-        adapter.prune
-      end
     end
   end
 end
