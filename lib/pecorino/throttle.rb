@@ -122,6 +122,14 @@ class Pecorino::Throttle
     @adapter.blocked_until(key: @key).nil? && @bucket.able_to_accept?(n_tokens)
   end
 
+  # Returns the current state of the throttle, without registering a request. Note that a throttle which is not blocked
+  # may still refuse the next request, use {#able_to_accept?} to find that out.
+  #
+  # @return [State]
+  def state
+    State.new(Pecorino::Block.blocked_until(key: @key, adapter: @adapter)&.utc)
+  end
+
   # Register that a request is being performed. Will raise Throttled
   # if there is a block in place for that throttle, or if the bucket cannot accept
   # this fillup and the block has just been installed as a result of this particular request.

@@ -712,6 +712,11 @@ SQL
     sig { params(n_tokens: Float).returns(T::Boolean) }
     def able_to_accept?(n_tokens = 1); end
 
+    # Returns the current state of the throttle, without registering a request. Note that a throttle which is not blocked
+    # may still refuse the next request, use {#able_to_accept?} to find that out.
+    sig { returns(State) }
+    def state; end
+
     # Register that a request is being performed. Will raise Throttled
     # if there is a block in place for that throttle, or if the bucket cannot accept
     # this fillup and the block has just been installed as a result of this particular request.
@@ -1063,9 +1068,9 @@ SQL
     def key; end
 
     # sord omit - no YARD return type given, using untyped
-    # Returns `false` if there is a currently active block for that throttle in the cache. Otherwise forwards to underlying throttle.
+    # Returns the cached `state` for the throttle if there is a currently active block for that throttle in the cache. Otherwise forwards to underlying throttle.
     # 
-    # _@see_ `Pecorino::Throttle#able_to_accept?`
+    # _@see_ `Pecorino::Throttle#state`
     sig { returns(T.untyped) }
     def state; end
 
