@@ -10,6 +10,7 @@
 - Fix `prune!` not deleting anything on SQLite. Leaky buckets last touched by an earlier version will not get pruned until they are touched again.
 - Fix `prune!` of the memory adapter deleting buckets which are still in use
 - Skip locked rows in `prune!` on PostgreSQL and MySQL and delete in batches, so that pruning neither waits for nor deadlocks with fillups
+- Add `Throttle#state`, and fix `CachedThrottle#state` raising a `NoMethodError` because of it missing
 - Do not write to the database when a conditional fillup is rejected
 
 ## 0.7.4

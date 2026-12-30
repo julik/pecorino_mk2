@@ -103,6 +103,18 @@ class ThrottleTest < ActiveSupport::TestCase
     assert_in_delta err.retry_after, 3, 0.5
   end
 
+  test "state tells whether the throttle is blocked without adding tokens" do
+    throttle = Pecorino::Throttle.new(key: Random.uuid, leak_rate: 0.001, capacity: 1, block_for: 10, adapter: memory_adapter)
+
+    3.times { refute_predicate throttle.state, :blocked? }
+    throttle.request!
+    refute_predicate throttle.state, :blocked? # The bucket is full, but there is no block until something gets refused
+
+    throttle.request
+    assert_predicate throttle.state, :blocked?
+    assert_in_delta Time.now + 10, throttle.state.blocked_until, 1
+  end
+
   test "throttled() calls the block just once" do
     throttle = Pecorino::Throttle.new(key: Random.uuid, over_time: 60, capacity: 1, adapter: memory_adapter)
 

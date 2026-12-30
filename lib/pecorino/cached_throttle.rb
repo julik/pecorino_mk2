@@ -72,12 +72,11 @@ class Pecorino::CachedThrottle
     @throttle.key
   end
 
-  # Returns `false` if there is a currently active block for that throttle in the cache. Otherwise forwards to underlying throttle.
+  # Returns the cached `state` for the throttle if there is a currently active block for that throttle in the cache. Otherwise forwards to underlying throttle.
   #
-  # @see Pecorino::Throttle#able_to_accept?
+  # @see Pecorino::Throttle#state
   def state
     blocked_state = read_cached_blocked_state
-    warn "Read blocked state #{blocked_state.inspect}"
     return blocked_state if blocked_state&.blocked?
 
     @throttle.state.tap do |state|
