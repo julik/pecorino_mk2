@@ -1258,6 +1258,11 @@ SQL
     sig { returns(T.untyped) }
     def prune; end
 
+    # sord omit - no YARD return type given, using untyped
+    # Changes whenever a block may have been lifted without `Time.now` changing, see {Pecorino::CachedThrottle}
+    sig { returns(T.untyped) }
+    def cache_namespace; end
+
     # sord omit - no YARD type given for "after:", using untyped
     # sord omit - no YARD return type given, using untyped
     sig { params(after: T.untyped).returns(T.untyped) }
@@ -1366,11 +1371,6 @@ SQL
     # 10 tokens leaking for exactly 60 seconds at 10/60 per second may leave 1e-15 of a token, which is enough to refuse a request
     sig { params(level: T.untyped).returns(T.untyped) }
     def tidy(level); end
-
-    # sord omit - no YARD type given for :cache_namespace, using untyped
-    # Changes whenever a block may have been lifted without `Time.now` changing, see {Pecorino::CachedThrottle}
-    sig { returns(T.untyped) }
-    attr_reader :cache_namespace
 
     # @api private
     class Event < Struct

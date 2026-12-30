@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "securerandom"
 require_relative "adapters/base_adapter"
 
 # Keeps the throttles in memory, and allows the time to be controlled from tests. It follows `travel_to` and `freeze_time` from Rails,
@@ -22,11 +21,6 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
   # @api private
   Event = Struct.new(:number, :type, :key, :n_tokens)
 
-  # Changes whenever a block may have been lifted without `Time.now` changing, see {Pecorino::CachedThrottle}
-  #
-  # @api private
-  attr_reader :cache_namespace
-
   def initialize
     @mutex = Mutex.new # System tests run the application in a separate thread
     @offset = 0
@@ -35,7 +29,6 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
     @blocks = {}
     @events = []
     @last_event_number = 0
-    @cache_namespace = SecureRandom.uuid
     @moved_by = @ahead_by = 0 # What the test has done to Time.now, and what that means for the throttles
     follow_time
   end
@@ -48,7 +41,7 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
       @buckets.clear
       @blocks.clear
       @events.clear
-      @cache_namespace = SecureRandom.uuid
+      @cache_namespace = nil
     end
   end
 
@@ -79,7 +72,7 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
   def unfreeze_time!
     @mutex.synchronize do
       @frozen_at = nil
-      @cache_namespace = SecureRandom.uuid
+      @cache_namespace = nil
     end
   end
 
@@ -90,7 +83,7 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
   def travel!(duration)
     @mutex.synchronize do
       @offset += nanoseconds(duration)
-      @cache_namespace = SecureRandom.uuid
+      @cache_namespace = nil
     end
   end
 
@@ -151,6 +144,14 @@ class Pecorino::TestAdapter < Pecorino::Adapters::BaseAdapter
       @blocks.delete_if { |_key, (blocked_until, _set_at)| blocked_until < t }
       @buckets.delete_if { |_key, (_level, _last_touched_at, empty_at)| empty_at < t }
     end
+  end
+
+  # Changes whenever a block may have been lifted without `Time.now` changing, see {Pecorino::CachedThrottle}
+  #
+  # @api private
+  def cache_namespace
+    # Test frameworks call `srand` with the same seed over and over, so the global generator would repeat itself
+    @mutex.synchronize { @cache_namespace ||= Random.new.seed.to_s(36) }
   end
 
   # @api private

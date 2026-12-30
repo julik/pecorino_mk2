@@ -84,4 +84,25 @@ class TestAdapterTest < ActiveSupport::TestCase
     assert_equal 0, bucket.state.level
     assert throttle.able_to_accept?
   end
+
+  test "never repeats a cache namespace, even if the test framework resets the random seed" do
+    namespaces = 2.times.flat_map do
+      srand(1)
+      adapter = Pecorino::TestAdapter.new
+      [
+        adapter.cache_namespace,
+        adapter.tap(&:clear!).cache_namespace,
+        adapter.tap { |a| a.travel!(1) }.cache_namespace,
+        adapter.tap(&:unfreeze_time!).cache_namespace
+      ]
+    end
+    assert_equal namespaces.uniq, namespaces
+  ensure
+    srand(Minitest.seed)
+  end
+
+  test "keeps the cache namespace until something changes" do
+    adapter = Pecorino::TestAdapter.new
+    assert_equal adapter.cache_namespace, adapter.cache_namespace
+  end
 end
