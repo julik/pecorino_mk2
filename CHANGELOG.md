@@ -11,6 +11,8 @@
 - Fix `prune!` of the memory adapter deleting buckets which are still in use
 - Skip locked rows in `prune!` on PostgreSQL and MySQL and delete in batches, so that pruning neither waits for nor deadlocks with fillups
 - Add `Throttle#state`, and fix `CachedThrottle#state` raising a `NoMethodError` because of it missing
+- Add `Pecorino::TestHelper` for Minitest and RSpec. With Rails it is active by default, so the tests of your application now use throttles in memory which follow Rails time helpers and Timecop. Call `use_real_pecorino!` in the test class to opt out.
+- `Throttle` and `LeakyBucket` without an explicit `adapter:` look up `Pecorino.adapter` when they get called and not when they get created, so they can be stored in constants
 - Do not write to the database when a conditional fillup is rejected
 
 ## 0.7.4

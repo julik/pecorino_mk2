@@ -31,6 +31,11 @@ module Pecorino
   # Returns the currently configured adapter, or the default adapter from the main database
   def self.adapter: () -> Pecorino::Adapters::BaseAdapter
 
+  # sord omit - no YARD type given for "adapter", using untyped
+  # sord omit - no YARD return type given, using untyped
+  # Sets the adapter and returns the one configured before, or nil if the default was in use
+  def self.replace_adapter: (untyped adapter) -> untyped
+
   # Returns the database implementation for setting the values atomically. Since the implementation
   # differs per database, this method will return a different adapter depending on which database is
   # being used.
@@ -486,7 +491,7 @@ module Pecorino
     # 
     # _@param_ `block_for` — the number of seconds to block any further requests for. Defaults to time it takes the bucket to leak out to the level of 0
     # 
-    # _@param_ `adapter` — a compatible adapter
+    # _@param_ `adapter` — a compatible adapter. If omitted, the throttle uses whatever `Pecorino.adapter` is at the time of the call.
     # 
     # _@param_ `leaky_bucket_options` — Options for {Pecorino::LeakyBucket.new}
     # 
@@ -494,7 +499,7 @@ module Pecorino
     def initialize: (
                       key: String,
                       ?block_for: Numeric?,
-                      ?adapter: Pecorino::Adapters::BaseAdapter,
+                      ?adapter: Pecorino::Adapters::BaseAdapter?,
                       **untyped leaky_bucket_options
                     ) -> void
 
@@ -564,6 +569,9 @@ module Pecorino
     # t.throttled { Slack.alert("Things are going wrong") }
     # ```
     def throttled: () -> Object
+
+    # sord omit - no YARD return type given, using untyped
+    def adapter: () -> untyped
 
     # The key for that throttle. Each key defines a unique throttle based on either a given name or
     # discriminators. If there is a component you want to key your throttle by, include it in the
@@ -641,6 +649,55 @@ module Pecorino
     end
   end
 
+  # Gives every test its own, empty Pecorino which keeps the throttles in memory. Works with Minitest and with RSpec. If you use Rails
+  # it gets included automatically, otherwise do it yourself:
+  # 
+  #     class Minitest::Test
+  #       include Pecorino::TestHelper
+  #     end
+  # 
+  #     RSpec.configure do |config|
+  #       config.include Pecorino::TestHelper
+  #     end
+  # 
+  # Inside of a test you can control it via `test_pecorino`:
+  # 
+  #     test "allows another attempt after an hour" do
+  #       post "/login"
+  #       test_pecorino.travel!(1.hour)
+  #       post "/login"
+  #     end
+  module TestHelper
+    # sord omit - no YARD type given for "base", using untyped
+    # sord omit - no YARD return type given, using untyped
+    def self.included: (untyped base) -> untyped
+
+    # Returns the Pecorino used in this test, for controlling the time and removing throttles
+    def test_pecorino: () -> Pecorino::TestAdapter
+
+    # sord omit - no YARD return type given, using untyped
+    def install_test_pecorino: () -> untyped
+
+    # sord omit - no YARD return type given, using untyped
+    def uninstall_test_pecorino: () -> untyped
+
+    module ClassMethods
+      # Use the in-memory Pecorino for the tests in this class (or RSpec context), and everything nested in it. This is the default.
+      def use_test_pecorino!: () -> void
+
+      # Use the Pecorino adapter of your application for the tests in this class (or RSpec context), and everything nested in it
+      def use_real_pecorino!: () -> void
+    end
+
+    module MinitestHooks
+      # sord omit - no YARD return type given, using untyped
+      def before_setup: () -> untyped
+
+      # sord omit - no YARD return type given, using untyped
+      def after_teardown: () -> untyped
+    end
+  end
+
   # This offers just the leaky bucket implementation with fill control, but without the timed lock.
   # It does not raise any exceptions, it just tracks the state of a leaky bucket in the database.
   # 
@@ -678,11 +735,11 @@ module Pecorino
     # 
     # _@param_ `capacity` — how many tokens is the bucket capped at. Filling up the bucket using `fillup()` will add to that number, but the bucket contents will then be capped at this value. So with bucket_capacity set to 12 and a `fillup(14)` the bucket will reach the level of 12, and will then immediately start leaking again.
     # 
-    # _@param_ `adapter` — a compatible adapter
+    # _@param_ `adapter` — a compatible adapter. If omitted, the bucket uses whatever `Pecorino.adapter` is at the time of the call.
     def initialize: (
                       key: String,
                       capacity: Numeric,
-                      ?adapter: Pecorino::Adapters::BaseAdapter,
+                      ?adapter: Pecorino::Adapters::BaseAdapter?,
                       ?leak_rate: Float?,
                       ?over_time: untyped
                     ) -> void
@@ -737,6 +794,9 @@ module Pecorino
     # _@param_ `n_tokens`
     def able_to_accept?: (Float n_tokens) -> bool
 
+    # sord omit - no YARD return type given, using untyped
+    def adapter: () -> untyped
+
     # sord omit - no YARD type given for :key, using untyped
     # The key (name) of the leaky bucket
     #   @return [String]
@@ -777,6 +837,94 @@ module Pecorino
       # Tells whether the bucket did accept the requested fillup
       def accepted?: () -> bool
     end
+  end
+
+  # Keeps the throttles in memory, and allows the time to be controlled from tests. It uses `Time.now` and not the monotonic clock,
+  # so it follows `travel_to` and `freeze_time` from Rails, Timecop and anything else which replaces `Time.now`. On top of that it has
+  # its own controls, for when only the throttles should experience the passage of time.
+  # 
+  # You normally get it from `test_pecorino` in your tests, see {Pecorino::TestHelper}
+  class TestAdapter < Pecorino::Adapters::BaseAdapter
+    def initialize: () -> void
+
+    # Removes all leaky buckets and blocks
+    def clear!: () -> void
+
+    # Stops the time for the throttles, `Time.now` is not affected. Until `unfreeze_time!` gets called only `travel!` can move it.
+    def freeze_time!: () -> void
+
+    # Makes the throttles follow `Time.now` again, including the time that has passed while they were frozen
+    def unfreeze_time!: () -> void
+
+    # sord duck - #to_f looks like a duck type, replacing with untyped
+    # Moves the time for the throttles, `Time.now` is not affected
+    # 
+    # _@param_ `duration` — by how many seconds to move. Can be negative.
+    def travel!: (untyped duration) -> void
+
+    # sord omit - no YARD type given for "key:", using untyped
+    # sord omit - no YARD type given for "capacity:", using untyped
+    # sord omit - no YARD type given for "leak_rate:", using untyped
+    # sord omit - no YARD return type given, using untyped
+    def state: (key: untyped, capacity: untyped, leak_rate: untyped) -> untyped
+
+    # sord omit - no YARD type given for "key:", using untyped
+    # sord omit - no YARD type given for "capacity:", using untyped
+    # sord omit - no YARD type given for "leak_rate:", using untyped
+    # sord omit - no YARD type given for "n_tokens:", using untyped
+    # sord omit - no YARD return type given, using untyped
+    def add_tokens: (
+                      key: untyped,
+                      capacity: untyped,
+                      leak_rate: untyped,
+                      n_tokens: untyped
+                    ) -> untyped
+
+    # sord omit - no YARD type given for "key:", using untyped
+    # sord omit - no YARD type given for "capacity:", using untyped
+    # sord omit - no YARD type given for "leak_rate:", using untyped
+    # sord omit - no YARD type given for "n_tokens:", using untyped
+    # sord omit - no YARD return type given, using untyped
+    def add_tokens_conditionally: (
+                                    key: untyped,
+                                    capacity: untyped,
+                                    leak_rate: untyped,
+                                    n_tokens: untyped
+                                  ) -> untyped
+
+    # sord omit - no YARD type given for "key:", using untyped
+    # sord omit - no YARD type given for "block_for:", using untyped
+    # sord omit - no YARD return type given, using untyped
+    def set_block: (key: untyped, block_for: untyped) -> untyped
+
+    # sord omit - no YARD type given for "key:", using untyped
+    # sord omit - no YARD return type given, using untyped
+    # The callers compare the result with `Time.now`, so it has to be relative to that and not to our own clock
+    def blocked_until: (key: untyped) -> untyped
+
+    # sord omit - no YARD return type given, using untyped
+    def prune: () -> untyped
+
+    # sord omit - no YARD return type given, using untyped
+    def now: () -> untyped
+
+    # sord omit - no YARD type given for "key", using untyped
+    # sord omit - no YARD type given for "leak_rate", using untyped
+    # sord omit - no YARD type given for "t", using untyped
+    # sord omit - no YARD return type given, using untyped
+    def level_after_leak: (untyped key, untyped leak_rate, untyped t) -> untyped
+
+    # sord omit - no YARD type given for "key", using untyped
+    # sord omit - no YARD type given for "level", using untyped
+    # sord omit - no YARD type given for "leak_rate", using untyped
+    # sord omit - no YARD type given for "t", using untyped
+    # sord omit - no YARD return type given, using untyped
+    def store_level: (
+                       untyped key,
+                       untyped level,
+                       untyped leak_rate,
+                       untyped t
+                     ) -> untyped
   end
 
   # The cached throttles can be used when you want to lift your throttle blocks into

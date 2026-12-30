@@ -12,6 +12,9 @@ module Pecorino
   autoload :Throttle, "pecorino/throttle"
   autoload :CachedThrottle, "pecorino/cached_throttle"
 
+  autoload :TestAdapter, "pecorino/test_adapter"
+  autoload :TestHelper, "pecorino/test_helper"
+
   module Adapters
     autoload :BaseAdapter, "pecorino/adapters/base_adapter"
     autoload :DatabaseAdapter, "pecorino/adapters/database_adapter"
@@ -59,6 +62,13 @@ module Pecorino
   # @return [Pecorino::Adapters::BaseAdapter]
   def self.adapter
     @adapter || default_adapter_from_main_database
+  end
+
+  # Sets the adapter and returns the one configured before, or nil if the default was in use
+  #
+  # @api private
+  def self.replace_adapter(adapter)
+    @adapter.tap { @adapter = adapter }
   end
 
   # Returns the database implementation for setting the values atomically. Since the implementation

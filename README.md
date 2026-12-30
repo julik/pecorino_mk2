@@ -196,19 +196,50 @@ Pecorino.prune!
 
 ## Testing your application
 
-The Pecorino buckets and blocks are stateful. If you are not running tests with a transaction rollback, the rate limiters that got hit in a test case may interfere with other test cases you are running. Normally you will not notice this (if you are using the same database as the rest of your models), but we recommend adding this section to your global test case setup:
+In your tests Pecorino keeps the throttles in memory, and every test starts without any. With Rails this happens automatically, both with Minitest and with RSpec. If you do not use Rails, include the helper yourself:
 
 ```ruby
-setup do
-  # Delete all transient records
-  ActiveRecord::Base.connection_pool.with_connection do |connection|
-    connection.execute("TRUNCATE TABLE pecorino_blocks")
-    connection.execute("TRUNCATE TABLE pecorino_leaky_buckets")
-  end
+# Minitest
+class Minitest::Test
+  include Pecorino::TestHelper
+end
+
+# RSpec
+RSpec.configure do |config|
+  config.include Pecorino::TestHelper
 end
 ```
 
-If you are using Redis, you may want to ensure it gets truncated/reset for every test case - or that parallel test case runners [each use a separate Redis database.](https://redis.io/docs/latest/commands/select/)
+The throttles follow `Time.now`, so `travel_to`, `travel` and `freeze_time` from Rails and `Timecop` just work. You can also move the time for just the throttles, using `test_pecorino`:
+
+```ruby
+test "allows another login attempt after a while" do
+  6.times { post "/login" }
+  assert_response :too_many_requests
+
+  test_pecorino.travel!(30.minutes)
+  post "/login"
+  assert_response :ok
+end
+```
+
+* `test_pecorino.travel!(duration)` moves the time for the throttles, also backwards with a negative duration
+* `test_pecorino.freeze_time!` stops the leaking, so that you do not have to account for how long the test takes. It takes precedence over Rails and Timecop until you call `unfreeze_time!`
+* `test_pecorino.clear!` removes all the leaky buckets and blocks
+
+`Time.now` does not change if you use these, so a `Throttle::State` you already hold - or have cached using a `CachedThrottle` - will not notice. Use Rails or Timecop for those. Also note that `freeze_time` and `travel_to` of Rails cut off the fractions of a second, so if you go to the exact moment a block ends you may arrive just before it does.
+
+To test with the actual adapter of your application call `use_real_pecorino!`. This applies to the entire test class or RSpec context and everything nested in it, where you can go back with `use_test_pecorino!`:
+
+```ruby
+class WalletWithdrawalTest < ActiveSupport::TestCase
+  use_real_pecorino!
+end
+```
+
+You are then responsible for cleaning up. If your tests run in a transaction the database will do it for you, otherwise truncate the `pecorino_blocks` and `pecorino_leaky_buckets` tables. If you use Redis, make sure parallel test runners [each use a separate Redis database.](https://redis.io/docs/latest/commands/select/)
+
+There is one Pecorino per process, so parallelize your tests with processes and not with threads. Throttles which you create with an explicit `adapter:` will keep using that adapter.
 
 ## Using cached throttles
 

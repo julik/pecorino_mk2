@@ -12,9 +12,11 @@ gem "mysql2"
 gem "pg"
 gem "rake", "~> 13.0"
 gem "redis", "~> 5"
+gem "rspec-rails"
 gem "sqlite3"
 gem "standard"
 gem "trilogy"
+gem "timecop", require: false
 
 group :docs do
   gem "redcarpet"

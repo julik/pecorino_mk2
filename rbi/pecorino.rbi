@@ -36,6 +36,12 @@ module Pecorino
   sig { returns(Pecorino::Adapters::BaseAdapter) }
   def self.adapter; end
 
+  # sord omit - no YARD type given for "adapter", using untyped
+  # sord omit - no YARD return type given, using untyped
+  # Sets the adapter and returns the one configured before, or nil if the default was in use
+  sig { params(adapter: T.untyped).returns(T.untyped) }
+  def self.replace_adapter(adapter); end
+
   # Returns the database implementation for setting the values atomically. Since the implementation
   # differs per database, this method will return a different adapter depending on which database is
   # being used.
@@ -687,7 +693,7 @@ SQL
     # 
     # _@param_ `block_for` — the number of seconds to block any further requests for. Defaults to time it takes the bucket to leak out to the level of 0
     # 
-    # _@param_ `adapter` — a compatible adapter
+    # _@param_ `adapter` — a compatible adapter. If omitted, the throttle uses whatever `Pecorino.adapter` is at the time of the call.
     # 
     # _@param_ `leaky_bucket_options` — Options for {Pecorino::LeakyBucket.new}
     # 
@@ -696,11 +702,11 @@ SQL
       params(
         key: String,
         block_for: T.nilable(Numeric),
-        adapter: Pecorino::Adapters::BaseAdapter,
+        adapter: T.nilable(Pecorino::Adapters::BaseAdapter),
         leaky_bucket_options: T.untyped
       ).void
     end
-    def initialize(key:, block_for: nil, adapter: Pecorino.adapter, **leaky_bucket_options); end
+    def initialize(key:, block_for: nil, adapter: nil, **leaky_bucket_options); end
 
     # Tells whether the throttle will let this number of requests pass without raising
     # a Throttled. Note that this is not race-safe. Another request could overflow the bucket
@@ -773,6 +779,10 @@ SQL
     # ```
     sig { params(blk: T.untyped).returns(Object) }
     def throttled(&blk); end
+
+    # sord omit - no YARD return type given, using untyped
+    sig { returns(T.untyped) }
+    def adapter; end
 
     # The key for that throttle. Each key defines a unique throttle based on either a given name or
     # discriminators. If there is a component you want to key your throttle by, include it in the
@@ -858,6 +868,63 @@ SQL
     end
   end
 
+  # Gives every test its own, empty Pecorino which keeps the throttles in memory. Works with Minitest and with RSpec. If you use Rails
+  # it gets included automatically, otherwise do it yourself:
+  # 
+  #     class Minitest::Test
+  #       include Pecorino::TestHelper
+  #     end
+  # 
+  #     RSpec.configure do |config|
+  #       config.include Pecorino::TestHelper
+  #     end
+  # 
+  # Inside of a test you can control it via `test_pecorino`:
+  # 
+  #     test "allows another attempt after an hour" do
+  #       post "/login"
+  #       test_pecorino.travel!(1.hour)
+  #       post "/login"
+  #     end
+  module TestHelper
+    # sord omit - no YARD type given for "base", using untyped
+    # sord omit - no YARD return type given, using untyped
+    sig { params(base: T.untyped).returns(T.untyped) }
+    def self.included(base); end
+
+    # Returns the Pecorino used in this test, for controlling the time and removing throttles
+    sig { returns(Pecorino::TestAdapter) }
+    def test_pecorino; end
+
+    # sord omit - no YARD return type given, using untyped
+    sig { returns(T.untyped) }
+    def install_test_pecorino; end
+
+    # sord omit - no YARD return type given, using untyped
+    sig { returns(T.untyped) }
+    def uninstall_test_pecorino; end
+
+    module ClassMethods
+      # Use the in-memory Pecorino for the tests in this class (or RSpec context), and everything nested in it. This is the default.
+      sig { void }
+      def use_test_pecorino!; end
+
+      # Use the Pecorino adapter of your application for the tests in this class (or RSpec context), and everything nested in it
+      sig { void }
+      def use_real_pecorino!; end
+    end
+
+    module MinitestHooks
+      # sord omit - no YARD return type given, using untyped
+      sig { returns(T.untyped) }
+      def before_setup; end
+
+      # sord omit - no YARD return type given, using untyped
+      sig { returns(T.untyped) }
+      def after_teardown; end
+    end
+  end
+
   # This offers just the leaky bucket implementation with fill control, but without the timed lock.
   # It does not raise any exceptions, it just tracks the state of a leaky bucket in the database.
   # 
@@ -895,17 +962,17 @@ SQL
     # 
     # _@param_ `capacity` — how many tokens is the bucket capped at. Filling up the bucket using `fillup()` will add to that number, but the bucket contents will then be capped at this value. So with bucket_capacity set to 12 and a `fillup(14)` the bucket will reach the level of 12, and will then immediately start leaking again.
     # 
-    # _@param_ `adapter` — a compatible adapter
+    # _@param_ `adapter` — a compatible adapter. If omitted, the bucket uses whatever `Pecorino.adapter` is at the time of the call.
     sig do
       params(
         key: String,
         capacity: Numeric,
-        adapter: Pecorino::Adapters::BaseAdapter,
+        adapter: T.nilable(Pecorino::Adapters::BaseAdapter),
         leak_rate: T.nilable(Float),
         over_time: T.untyped
       ).void
     end
-    def initialize(key:, capacity:, adapter: Pecorino.adapter, leak_rate: nil, over_time: nil); end
+    def initialize(key:, capacity:, adapter: nil, leak_rate: nil, over_time: nil); end
 
     # Places `n` tokens in the bucket. If the bucket has less capacity than `n` tokens, the bucket will be filled to capacity.
     # If the bucket has less capacity than `n` tokens, it will be filled to capacity. If the bucket is already full
@@ -961,6 +1028,10 @@ SQL
     sig { params(n_tokens: Float).returns(T::Boolean) }
     def able_to_accept?(n_tokens); end
 
+    # sord omit - no YARD return type given, using untyped
+    sig { returns(T.untyped) }
+    def adapter; end
+
     # sord omit - no YARD type given for :key, using untyped
     # The key (name) of the leaky bucket
     #   @return [String]
@@ -1009,6 +1080,114 @@ SQL
       sig { returns(T::Boolean) }
       def accepted?; end
     end
+  end
+
+  # Keeps the throttles in memory, and allows the time to be controlled from tests. It uses `Time.now` and not the monotonic clock,
+  # so it follows `travel_to` and `freeze_time` from Rails, Timecop and anything else which replaces `Time.now`. On top of that it has
+  # its own controls, for when only the throttles should experience the passage of time.
+  # 
+  # You normally get it from `test_pecorino` in your tests, see {Pecorino::TestHelper}
+  class TestAdapter < Pecorino::Adapters::BaseAdapter
+    sig { void }
+    def initialize; end
+
+    # Removes all leaky buckets and blocks
+    sig { void }
+    def clear!; end
+
+    # Stops the time for the throttles, `Time.now` is not affected. Until `unfreeze_time!` gets called only `travel!` can move it.
+    sig { void }
+    def freeze_time!; end
+
+    # Makes the throttles follow `Time.now` again, including the time that has passed while they were frozen
+    sig { void }
+    def unfreeze_time!; end
+
+    # sord duck - #to_f looks like a duck type, replacing with untyped
+    # Moves the time for the throttles, `Time.now` is not affected
+    # 
+    # _@param_ `duration` — by how many seconds to move. Can be negative.
+    sig { params(duration: T.untyped).void }
+    def travel!(duration); end
+
+    # sord omit - no YARD type given for "key:", using untyped
+    # sord omit - no YARD type given for "capacity:", using untyped
+    # sord omit - no YARD type given for "leak_rate:", using untyped
+    # sord omit - no YARD return type given, using untyped
+    sig { params(key: T.untyped, capacity: T.untyped, leak_rate: T.untyped).returns(T.untyped) }
+    def state(key:, capacity:, leak_rate:); end
+
+    # sord omit - no YARD type given for "key:", using untyped
+    # sord omit - no YARD type given for "capacity:", using untyped
+    # sord omit - no YARD type given for "leak_rate:", using untyped
+    # sord omit - no YARD type given for "n_tokens:", using untyped
+    # sord omit - no YARD return type given, using untyped
+    sig do
+      params(
+        key: T.untyped,
+        capacity: T.untyped,
+        leak_rate: T.untyped,
+        n_tokens: T.untyped
+      ).returns(T.untyped)
+    end
+    def add_tokens(key:, capacity:, leak_rate:, n_tokens:); end
+
+    # sord omit - no YARD type given for "key:", using untyped
+    # sord omit - no YARD type given for "capacity:", using untyped
+    # sord omit - no YARD type given for "leak_rate:", using untyped
+    # sord omit - no YARD type given for "n_tokens:", using untyped
+    # sord omit - no YARD return type given, using untyped
+    sig do
+      params(
+        key: T.untyped,
+        capacity: T.untyped,
+        leak_rate: T.untyped,
+        n_tokens: T.untyped
+      ).returns(T.untyped)
+    end
+    def add_tokens_conditionally(key:, capacity:, leak_rate:, n_tokens:); end
+
+    # sord omit - no YARD type given for "key:", using untyped
+    # sord omit - no YARD type given for "block_for:", using untyped
+    # sord omit - no YARD return type given, using untyped
+    sig { params(key: T.untyped, block_for: T.untyped).returns(T.untyped) }
+    def set_block(key:, block_for:); end
+
+    # sord omit - no YARD type given for "key:", using untyped
+    # sord omit - no YARD return type given, using untyped
+    # The callers compare the result with `Time.now`, so it has to be relative to that and not to our own clock
+    sig { params(key: T.untyped).returns(T.untyped) }
+    def blocked_until(key:); end
+
+    # sord omit - no YARD return type given, using untyped
+    sig { returns(T.untyped) }
+    def prune; end
+
+    # sord omit - no YARD return type given, using untyped
+    sig { returns(T.untyped) }
+    def now; end
+
+    # sord omit - no YARD type given for "key", using untyped
+    # sord omit - no YARD type given for "leak_rate", using untyped
+    # sord omit - no YARD type given for "t", using untyped
+    # sord omit - no YARD return type given, using untyped
+    sig { params(key: T.untyped, leak_rate: T.untyped, t: T.untyped).returns(T.untyped) }
+    def level_after_leak(key, leak_rate, t); end
+
+    # sord omit - no YARD type given for "key", using untyped
+    # sord omit - no YARD type given for "level", using untyped
+    # sord omit - no YARD type given for "leak_rate", using untyped
+    # sord omit - no YARD type given for "t", using untyped
+    # sord omit - no YARD return type given, using untyped
+    sig do
+      params(
+        key: T.untyped,
+        level: T.untyped,
+        leak_rate: T.untyped,
+        t: T.untyped
+      ).returns(T.untyped)
+    end
+    def store_level(key, level, leak_rate, t); end
   end
 
   # The cached throttles can be used when you want to lift your throttle blocks into
