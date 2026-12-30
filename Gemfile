@@ -7,6 +7,7 @@ gemspec
 # CI sets this to test with a specific Rails version, "~> 7.2.0" for example
 gem "activerecord", ENV["RAILS_VERSION"] if ENV["RAILS_VERSION"]
 
+gem "actionpack"
 gem "minitest", "~> 5.0"
 gem "mysql2"
 gem "pg"

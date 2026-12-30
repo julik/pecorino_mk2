@@ -11,6 +11,7 @@ module Pecorino
   autoload :Block, "pecorino/block"
   autoload :Throttle, "pecorino/throttle"
   autoload :CachedThrottle, "pecorino/cached_throttle"
+  autoload :RateLimitStore, "pecorino/rate_limit_store"
 
   module Adapters
     autoload :BaseAdapter, "pecorino/adapters/base_adapter"
